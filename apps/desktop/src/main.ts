@@ -6,6 +6,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runtimeViewportPoint, type RuntimeWindowBounds } from "./runtime-interaction.js";
+import { createRendererRecovery } from "./renderer-recovery.js";
+import { RuntimeFrameEncoder, type RuntimeCaptureOptions } from "./runtime-frame.js";
 import { selectRuntimeWindow } from "./runtime-window.js";
 import { chooseWindowsRuntimeWindow, parseWindowsSourceId, WindowsRuntime, type ListedWindow } from "./windows-runtime.js";
 import { TelemetryController, formatDurationMs, type TelemetrySummary } from "./telemetry.js";
@@ -51,6 +53,7 @@ function normalizeConsoleSite(value: unknown): TapConsoleSite {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let appQuitting = false;
 let previewView: WebContentsView | null = null;
 let makerConsoleView: WebContentsView | null = null;
 let makerConsoleWindow: BrowserWindow | null = null;
@@ -67,16 +70,6 @@ function windowsBridge(): WindowsRuntime {
   if (!windowsRuntime) windowsRuntime = new WindowsRuntime();
   return windowsRuntime;
 }
-
-type RuntimeCaptureOptions = {
-  projectName?: string;
-  projectTitle?: string;
-  sourceId?: string;
-  orientation?: "portrait" | "landscape";
-  viewportWidth?: number;
-  viewportHeight?: number;
-  allowPermissionPrompt?: boolean;
-};
 
 function runtimeViewportAspect(opts?: RuntimeCaptureOptions): number | undefined {
   const requestedWidth = Number(opts?.viewportWidth || 0);
@@ -106,44 +99,7 @@ function windowsCaptureCandidates(windows: ListedWindow[]): { id: string; name: 
     .map((item) => ({ id: `win:${item.hwnd}`, name: item.title }));
 }
 
-/**
- * 抓屏的主要开销是 PNG 编码（toDataURL），而不是读取像素本身。
- * 用原始位图算一个廉价哈希，画面没变就复用上一次的 dataUrl。
- * 键含窗口 id 与目标尺寸，避免切换窗口或分辨率后拿到过期帧。
- */
-const runtimeFrameCache = new Map<string, { digest: string; dataUrl: string; width: number; height: number }>();
-
-function bitmapDigest(image: NativeImage): string {
-  const bitmap = image.toBitmap();
-  let hash = 0x811c9dc5;
-  // 采样步长让哈希与位图大小解耦，同时仍然对局部变化敏感。
-  const step = bitmap.length > 64_000 ? 4 : 1;
-  for (let index = 0; index < bitmap.length; index += step) {
-    hash ^= bitmap[index]!;
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `${bitmap.length}:${(hash >>> 0).toString(16)}`;
-}
-
-function encodeRuntimeFrame(
-  cacheKey: string,
-  image: NativeImage
-): { dataUrl: string; width: number; height: number; unchanged: boolean } {
-  const size = image.getSize();
-  const digest = bitmapDigest(image);
-  const cached = runtimeFrameCache.get(cacheKey);
-  if (cached && cached.digest === digest && cached.width === size.width && cached.height === size.height) {
-    return { dataUrl: cached.dataUrl, width: cached.width, height: cached.height, unchanged: true };
-  }
-  const dataUrl = image.toDataURL();
-  // 缓存按窗口/尺寸分键，正常只有个位数条目；超出上限时清掉最旧的，避免长期驻留大字符串。
-  if (runtimeFrameCache.size >= 8 && !runtimeFrameCache.has(cacheKey)) {
-    const oldest = runtimeFrameCache.keys().next();
-    if (!oldest.done) runtimeFrameCache.delete(oldest.value);
-  }
-  runtimeFrameCache.set(cacheKey, { digest, dataUrl, width: size.width, height: size.height });
-  return { dataUrl, width: size.width, height: size.height, unchanged: false };
-}
+const runtimeFrameEncoder = new RuntimeFrameEncoder();
 
 async function captureOnWindows(opts?: RuntimeCaptureOptions) {
   const permission = "granted";
@@ -163,12 +119,12 @@ async function captureOnWindows(opts?: RuntimeCaptureOptions) {
     const frame = nativeImage.createFromBuffer(shot.png);
     if (shot.blank || frame.isEmpty()) return { ok: false as const, error: "runtime_frame_empty", permission, candidates };
     const frameSize = frame.getSize();
-    const encoded = encodeRuntimeFrame(`win:${selected.hwnd}:${frameSize.width}x${frameSize.height}`, frame);
+    const encoded = runtimeFrameEncoder.encode(`win:${selected.hwnd}:${frameSize.width}x${frameSize.height}`, frame, opts?.knownFrameId);
     return {
       ok: true as const,
       sourceId: `win:${selected.hwnd}`,
       sourceName: selected.title,
-      dataUrl: encoded.dataUrl,
+      ...encoded,
       width: frameSize.width,
       height: frameSize.height,
       permission,
@@ -764,11 +720,21 @@ function ensurePreviewView(): { view: WebContentsView; window: BrowserWindow } |
 function destroyPreviewView(): void {
   const view = previewView;
   previewView = null;
-  if (!view || view.webContents.isDestroyed()) return;
+  if (!view) return;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(view);
+  if (view.webContents.isDestroyed()) return;
   try {
     view.webContents.close();
   } catch {
     // already closing
+  }
+}
+
+function resetEmbeddedViews(): void {
+  destroyPreviewView();
+  if (makerConsoleMode !== "popout") {
+    destroyMakerConsoleView();
+    makerConsoleMode = "hidden";
   }
 }
 
@@ -789,13 +755,33 @@ function createWindow(): void {
     }
   });
   mainWindow = window;
-  if (app.isPackaged) {
-    void window.loadFile(path.join(app.getAppPath(), "apps", "studio", "dist", "index.html"), { query: { desktop: process.platform } });
-  } else {
+  const loadStudio = () => {
+    if (app.isPackaged) {
+      return window.loadFile(path.join(app.getAppPath(), "apps", "studio", "dist", "index.html"), { query: { desktop: process.platform } });
+    }
     const studioUrl = new URL(process.env.TAPMAKERWORK_STUDIO_URL || "http://127.0.0.1:4173");
     studioUrl.searchParams.set("desktop", process.platform);
-    void window.loadURL(studioUrl.toString());
-  }
+    return window.loadURL(studioUrl.toString());
+  };
+  const canRecover = () => !appQuitting && !window.isDestroyed();
+  const recoverRenderer = createRendererRecovery({
+    canRecover,
+    reload: () => {
+      resetEmbeddedViews();
+      return loadStudio();
+    },
+    showFailure: async () => {
+      await dialog.showMessageBox(window, {
+        type: "error",
+        message: "TapMakerWork 界面暂时无法恢复",
+        detail: "请关闭窗口后重新打开 TapMakerWork。尚未保存的修改可能无法恢复。",
+        buttons: ["关闭窗口"]
+      });
+      if (canRecover()) window.close();
+    },
+    log: desktopLog
+  });
+  window.webContents.on("render-process-gone", (_event, details) => { void recoverRenderer(details); });
   window.webContents.on("will-navigate", (event, url) => {
     const localStudio = app.isPackaged ? pathToFileURL(path.join(app.getAppPath(), "apps", "studio", "dist")).href : "http://127.0.0.1:4173";
     if (!url.startsWith(localStudio)) event.preventDefault();
@@ -809,12 +795,9 @@ function createWindow(): void {
   window.on("blur", () => ensureTelemetry().setFocused(false));
   window.on("closed", () => {
     mainWindow = null;
-    destroyPreviewView();
-    if (makerConsoleMode !== "popout") {
-      destroyMakerConsoleView();
-      makerConsoleMode = "hidden";
-    }
+    resetEmbeddedViews();
   });
+  void loadStudio().catch((error: unknown) => desktopLog("loading Studio failed: " + String(error)));
 }
 
 ipcMain.handle("tapmakerwork:permissions-get", () => permissionState());
@@ -1421,12 +1404,12 @@ ipcMain.handle("tapmakerwork:runtime-capture", async (_event, opts?: RuntimeCapt
     // viewport-shaped rect, anchored to the bottom so the title bar is removed first.
     const frame = viewportAspect == null ? selected.thumbnail : cropRuntimeFrame(selected.thumbnail, viewportAspect);
     const frameSize = frame.getSize();
-    const encoded = encodeRuntimeFrame(`${selected.id}:${frameSize.width}x${frameSize.height}`, frame);
+    const encoded = runtimeFrameEncoder.encode(`${selected.id}:${frameSize.width}x${frameSize.height}`, frame, opts?.knownFrameId);
     return {
       ok: true,
       sourceId: selected.id,
       sourceName: selected.name,
-      dataUrl: encoded.dataUrl,
+      ...encoded,
       width: frameSize.width,
       height: frameSize.height,
       permission,
@@ -1651,7 +1634,7 @@ app.whenReady().then(async () => {
   }
   installApplicationMenu();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow) {
       createWindow();
       if (app.isPackaged && updateConfigured) startUpdateCheckTimer();
     }
@@ -1669,6 +1652,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  appQuitting = true;
   try {
     telemetry?.stop();
   } catch {

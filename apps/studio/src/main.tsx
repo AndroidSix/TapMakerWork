@@ -2,6 +2,7 @@ import React, { StrictMode, Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import type { DesktopHardwareAccelerationState, DesktopLegalState, DesktopPermissionState, DesktopTelemetryState, DesktopUpdateState } from "./desktop-api";
+import type { CaptureRuntime } from "./app/runtime-frame";
 import "./styles.css";
 
 declare global {
@@ -74,17 +75,7 @@ declare global {
         onTrack?: (listener: (name: string, props?: Record<string, unknown>) => void) => () => void;
         onSessionEnd?: (listener: (payload: { session_ms: number; active_ms: number }) => void) => () => void;
       };
-      captureRuntime?: (opts?: { projectName?: string; projectTitle?: string; sourceId?: string; orientation?: "portrait" | "landscape"; viewportWidth?: number; viewportHeight?: number; allowPermissionPrompt?: boolean }) => Promise<{
-        ok: boolean;
-        dataUrl?: string;
-        sourceId?: string;
-        sourceName?: string;
-        width?: number;
-        height?: number;
-        permission?: string;
-        error?: string;
-        candidates?: Array<{ id: string; name: string }>;
-      }>;
+      captureRuntime?: CaptureRuntime;
       preview?: {
         mount: (opts: { url: string; x: number; y: number; width: number; height: number; orientation: string }) => Promise<{ ok: boolean; error?: string }>;
         reload: () => Promise<{ ok: boolean }>;
@@ -92,17 +83,7 @@ declare global {
         capture: () => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
       };
       runtime?: {
-        capture: (opts?: { projectName?: string; projectTitle?: string; sourceId?: string; orientation?: "portrait" | "landscape"; viewportWidth?: number; viewportHeight?: number; allowPermissionPrompt?: boolean }) => Promise<{
-          ok: boolean;
-          dataUrl?: string;
-          sourceId?: string;
-          sourceName?: string;
-          width?: number;
-          height?: number;
-          permission?: string;
-          error?: string;
-          candidates?: Array<{ id: string; name: string }>;
-        }>;
+        capture: CaptureRuntime;
         interact: (opts: { sourceName: string; sourceId: string; normalizedX: number; normalizedY: number; viewportWidth: number; viewportHeight: number }) => Promise<{ ok: boolean; error?: string }>;
       };
     };

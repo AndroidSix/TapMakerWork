@@ -1,4 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { RuntimeCaptureOptions } from "./runtime-frame.js";
+
+const captureRuntime = (opts?: RuntimeCaptureOptions) => ipcRenderer.invoke("tapmakerwork:runtime-capture", opts);
 
 contextBridge.exposeInMainWorld("tapMakerWork", {
   platform: process.platform,
@@ -98,18 +101,7 @@ contextBridge.exposeInMainWorld("tapMakerWork", {
       return () => ipcRenderer.removeListener("tapmakerwork:telemetry-session-end", handler);
     }
   },
-  captureRuntime: (opts?: { projectName?: string; projectTitle?: string; sourceId?: string; orientation?: "portrait" | "landscape"; viewportWidth?: number; viewportHeight?: number; allowPermissionPrompt?: boolean }) =>
-    ipcRenderer.invoke("tapmakerwork:runtime-capture", opts) as Promise<{
-      ok: boolean;
-      dataUrl?: string;
-      sourceId?: string;
-      sourceName?: string;
-      width?: number;
-      height?: number;
-      permission?: string;
-      error?: string;
-      candidates?: Array<{ id: string; name: string }>;
-    }>,
+  captureRuntime,
   preview: {
     mount: (opts: { url: string; x: number; y: number; width: number; height: number; orientation: string }) =>
       ipcRenderer.invoke("tapmakerwork:preview-mount", opts) as Promise<{ ok: boolean; error?: string }>,
@@ -145,18 +137,7 @@ contextBridge.exposeInMainWorld("tapMakerWork", {
     }
   },
   runtime: {
-    capture: (opts?: { projectName?: string; projectTitle?: string; sourceId?: string; orientation?: "portrait" | "landscape"; viewportWidth?: number; viewportHeight?: number; allowPermissionPrompt?: boolean }) =>
-      ipcRenderer.invoke("tapmakerwork:runtime-capture", opts) as Promise<{
-        ok: boolean;
-        dataUrl?: string;
-        sourceId?: string;
-        sourceName?: string;
-        width?: number;
-        height?: number;
-        permission?: string;
-        error?: string;
-        candidates?: Array<{ id: string; name: string }>;
-      }>,
+    capture: captureRuntime,
     interact: (opts: { sourceName: string; sourceId: string; normalizedX: number; normalizedY: number; viewportWidth: number; viewportHeight: number }) =>
       ipcRenderer.invoke("tapmakerwork:runtime-interact", opts) as Promise<{ ok: boolean; error?: string }>
   }

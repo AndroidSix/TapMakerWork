@@ -1,6 +1,6 @@
 import http, { type IncomingMessage } from "node:http";
 import { checkBridgeRequest } from "./request-guard.js";
-import { readJson, sendJson } from "./http-json.js";
+import { readJson, readRequestBytes, sendJson } from "./http-json.js";
 import { findRoute, type BridgeRoute } from "./routes/route-table.js";
 import { createMakerAccountRoutes } from "./routes/maker-account-routes.js";
 import { createLuaRoutes } from "./routes/lua-routes.js";
@@ -98,6 +98,7 @@ import {
   pushAgentError,
   writeAgentOutbox,
   writeAgentPreviewFrame,
+  MAX_PREVIEW_FRAME_BYTES,
   type AgentErrorEntry,
   type AgentFileRequest
 } from "./agent-context.js";
@@ -1979,10 +1980,16 @@ const server = http.createServer(async (request, response) => {
       }
     } else if (request.method === "POST" && url.pathname === "/api/agent/frame") {
       if (!project) throw new Error("project_not_open");
-      const body = await readJson(request, 8_000_000) as { dataUrl?: string; base64?: string };
-      const payload = body.dataUrl || body.base64;
-      if (!payload) throw new Error("frame_data_required");
-      const written = writeAgentPreviewFrame(project.root, payload);
+      const projectRoot = project.root;
+      let written: ReturnType<typeof writeAgentPreviewFrame>;
+      if (request.headers["content-type"] === "image/png") {
+        written = writeAgentPreviewFrame(projectRoot, await readRequestBytes(request, MAX_PREVIEW_FRAME_BYTES));
+      } else {
+        const body = await readJson(request, 8_000_000) as { dataUrl?: string; base64?: string };
+        const payload = body.dataUrl || body.base64;
+        if (!payload) throw new Error("frame_data_required");
+        written = writeAgentPreviewFrame(projectRoot, payload);
+      }
       publishAgentContextNow(true);
       sendJson(response, 200, { ok: true, ...written });
     } else if (request.method === "POST" && url.pathname === "/api/shell/execute") {
