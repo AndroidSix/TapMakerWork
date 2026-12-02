@@ -805,25 +805,32 @@ export function App() {
   const projectRef = useRef(project);
   projectRef.current = project;
 
-  const lastAgentFrameRef = useRef("");
-  const uploadAgentPreviewFrame = useCallback(async () => {
+  const lastAgentFrame = useRef<{ projectRoot: string; id: string }>(undefined);
+  const agentFrameInFlight = useRef(false);
+  const uploadAgentPreviewFrame = useCallback(async (onlyWhenVisible = false) => {
     const capture = window.tapMakerWork?.captureRuntime || window.tapMakerWork?.runtime?.capture;
     const current = projectRef.current;
-    if (!capture || !current) return;
+    if (!capture || !current || agentFrameInFlight.current || (onlyWhenVisible && document.hidden)) return;
+    agentFrameInFlight.current = true;
     try {
+      const previous = lastAgentFrame.current;
       const result = await capture({
         projectName: current.name,
-        orientation: previewPanel?.orientation || "portrait"
+        orientation: previewPanel?.orientation || "portrait",
+        ...(previous?.projectRoot === current.root ? { knownFrameId: previous.id } : {})
       });
-      if (!result.ok || !result.dataUrl || result.dataUrl === lastAgentFrameRef.current) return;
-      lastAgentFrameRef.current = result.dataUrl;
-      await fetch(`${API}/api/agent/frame`, {
+      if (!result.ok || !result.frameId || !result.png || projectRef.current?.root !== current.root) return;
+      const response = await fetch(`${API}/api/agent/frame`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dataUrl: result.dataUrl })
+        headers: { "content-type": "image/png" },
+        body: result.png,
+        signal: AbortSignal.timeout(5_000)
       });
+      if (response.ok) lastAgentFrame.current = { projectRoot: current.root, id: result.frameId };
     } catch {
       // 截图权限未就绪时忽略
+    } finally {
+      agentFrameInFlight.current = false;
     }
   }, [previewPanel?.orientation]);
 
@@ -833,16 +840,14 @@ export function App() {
   useEffect(() => {
     // 只在录屏已授权时上传 Agent 帧；未授权时的窗口枚举会反复顶出 macOS 系统授权框。
     if (!project || health?.runtimeScene !== "live" || !screenCaptureAllowed(desktopPermissions)) return;
-    void uploadAgentPreviewFrame();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void uploadAgentPreviewFrame();
-    }, AGENT_FRAME_INTERVAL_MS);
+    void uploadAgentPreviewFrame(true);
+    const timer = window.setInterval(() => void uploadAgentPreviewFrame(true), AGENT_FRAME_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [project, health?.runtimeScene, desktopPermissions, uploadAgentPreviewFrame]);
 
   useEffect(() => {
     if (!project || health?.runtimeScene !== "live" || !screenCaptureAllowed(desktopPermissions) || !snapshot?.revision) return;
-    const timer = window.setTimeout(() => { void uploadAgentPreviewFrame(); }, AGENT_FRAME_AFTER_EDIT_MS);
+    const timer = window.setTimeout(() => void uploadAgentPreviewFrame(true), AGENT_FRAME_AFTER_EDIT_MS);
     return () => window.clearTimeout(timer);
   }, [project, health?.runtimeScene, desktopPermissions, snapshot?.revision, uploadAgentPreviewFrame]);
 

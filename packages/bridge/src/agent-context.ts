@@ -119,13 +119,18 @@ export function previewPngExists(projectRoot: string): boolean {
   }
 }
 
-/** Accept data URL or raw base64 PNG/JPEG and write `.tapmakerwork/ai/preview.png`. */
-export function writeAgentPreviewFrame(projectRoot: string, dataUrlOrBase64: string): { bytes: number; path: string } {
-  const raw = dataUrlOrBase64.trim();
-  const match = /^data:image\/(png|jpeg|jpg);base64,(.+)$/i.exec(raw);
-  const base64 = match?.[2] || raw.replace(/\s+/g, "");
-  if (base64.length * 0.75 > MAX_PREVIEW_FRAME_BYTES) throw new Error("preview_frame_too_large");
-  const buffer = Buffer.from(base64, "base64");
+export function writeAgentPreviewFrame(projectRoot: string, payload: Buffer | string): { bytes: number; path: string } {
+  let buffer: Buffer;
+  if (typeof payload === "string") {
+    const raw = payload.trim();
+    const match = /^data:image\/(png|jpeg|jpg);base64,(.+)$/i.exec(raw);
+    const base64 = match?.[2] || raw.replace(/\s+/g, "");
+    if (base64.length * 0.75 > MAX_PREVIEW_FRAME_BYTES) throw new Error("preview_frame_too_large");
+    buffer = Buffer.from(base64, "base64");
+  } else {
+    buffer = payload;
+  }
+  if (buffer.length > MAX_PREVIEW_FRAME_BYTES) throw new Error("preview_frame_too_large");
   if (buffer.length < 32) throw new Error("preview_frame_too_small");
   const filename = agentPreviewPngPath(projectRoot);
   writeFileAtomic(filename, buffer);

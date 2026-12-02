@@ -3,6 +3,7 @@ import { ExternalLink, MonitorPlay, RefreshCw, Save, X } from "lucide-react";
 import type { PreviewPanelState } from "@tapmakerwork/protocol";
 import { API, isEmbeddablePreviewUrl } from "./bridge-api";
 import { useScreenCaptureAllowed } from "./app/screen-permission";
+import { useRuntimeFrameUrls } from "./app/runtime-frame";
 
 export interface PreviewDockProps {
   panel: PreviewPanelState | undefined;
@@ -33,7 +34,8 @@ export function PreviewDock({
 }: PreviewDockProps) {
   const [urlDraft, setUrlDraft] = useState(panel?.url || "");
   const [busy, setBusy] = useState<"save" | "refresh" | "">("");
-  const [runtimeFrame, setRuntimeFrame] = useState<{ dataUrl: string; sourceId?: string; sourceName?: string; width?: number; height?: number }>();
+  const [runtimeFrame, setRuntimeFrame] = useState<{ image: Blob; sourceId?: string; sourceName?: string; width?: number; height?: number }>();
+  const [runtimeFrameUrl] = useRuntimeFrameUrls(runtimeFrame?.image);
   const screenAllowed = useScreenCaptureAllowed();
   const frameRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -89,17 +91,16 @@ export function PreviewDock({
     }
     let active = true;
     let inFlight = false;
-    let lastDataUrl = "";
+    let knownFrameId: string | undefined;
     const capture = async () => {
       if (inFlight || document.hidden) return;
       inFlight = true;
       try {
-        const result = await captureRuntime({ projectName, ...(projectTitle ? { projectTitle } : {}), orientation: panel?.orientation || "portrait" });
-        // 画面未变化时主进程会返回同一份 dataUrl；跳过 setState 避免无谓的重渲染。
-        if (active && result.ok && result.dataUrl && result.dataUrl !== lastDataUrl) {
-          lastDataUrl = result.dataUrl;
+        const result = await captureRuntime({ projectName, ...(projectTitle ? { projectTitle } : {}), orientation: panel?.orientation || "portrait", ...(knownFrameId ? { knownFrameId } : {}) });
+        if (active && result.ok && result.frameId && result.png) {
+          knownFrameId = result.frameId;
           setRuntimeFrame({
-            dataUrl: result.dataUrl,
+            image: new Blob([result.png], { type: "image/png" }),
             ...(result.sourceId ? { sourceId: result.sourceId } : {}),
             ...(result.sourceName ? { sourceName: result.sourceName } : {}),
             ...(result.width ? { width: result.width } : {}),
@@ -240,7 +241,7 @@ export function PreviewDock({
         )}
         {runtimeFrame ? (
           <button className="preview-runtime-frame" type="button" onPointerDown={(event) => void interactWithRuntime(event)} aria-label="本机 Runtime 实时预览；点击可操作游戏">
-            <img src={runtimeFrame.dataUrl} alt="Maker Runtime 实时画面" />
+            {runtimeFrameUrl && <img src={runtimeFrameUrl} alt="Maker Runtime 实时画面" />}
             <span>{runtimeFrame.sourceName || "Maker Runtime"} · 本机实时回退</span>
           </button>
         ) : !url ? (

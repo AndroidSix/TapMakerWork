@@ -5,6 +5,7 @@ import { angleBetween, groupCenter, rectCenter, resizeRect, rotatePoint, scaleRa
 import { clipRectToSpace, runtimeCoordinateSpace, runtimeHitCandidates, stagePoint } from "./runtime-hit-test";
 import { CoachMark } from "./NewbieGuide";
 import { useScreenCaptureAllowed } from "./app/screen-permission";
+import { useRuntimeFrameUrls } from "./app/runtime-frame";
 
 interface RuntimeMirrorProps {
   runtimeLive: boolean;
@@ -179,8 +180,9 @@ export function RuntimeMirror({
   syncCode,
   onSyncCodeChange
 }: RuntimeMirrorProps) {
-  const [frame, setFrame] = useState("");
-  const [liveFrame, setLiveFrame] = useState("");
+  const [frame, setFrame] = useState<Blob>();
+  const [liveFrame, setLiveFrame] = useState<Blob>();
+  const [frameUrl, liveFrameUrl] = useRuntimeFrameUrls(frame, liveFrame);
   const [sourceId, setSourceId] = useState("");
   const [sourceName, setSourceName] = useState("");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -193,7 +195,8 @@ export function RuntimeMirror({
   const [drafts, setDrafts] = useState<Record<string, TransformDraft>>({});
   const draftsRef = useRef<Record<string, TransformDraft>>({});
   const captureInFlight = useRef(false);
-  const frameRef = useRef("");
+  const frameRef = useRef<Blob>(undefined);
+  const latestFrame = useRef<{ id: string; image: Blob }>(undefined);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const editorViewportRef = useRef<HTMLDivElement | null>(null);
   const liveViewportRef = useRef<HTMLDivElement | null>(null);
@@ -276,26 +279,33 @@ export function RuntimeMirror({
     allowPermissionPrompt = false
   ) => {
     const captureRuntime = window.tapMakerWork?.captureRuntime || window.tapMakerWork?.runtime?.capture;
-    if (!captureRuntime || captureInFlight.current) return;
+    if (!captureRuntime || captureInFlight.current || (background && document.hidden)) return;
     captureInFlight.current = true;
     if (!background) setCapturing(true);
     try {
+      const previous = latestFrame.current;
       const result = await captureRuntime({
         projectName,
         ...(projectTitle ? { projectTitle } : {}),
         ...(requestedSourceId ? { sourceId: requestedSourceId } : {}),
         orientation,
+        ...(previous ? { knownFrameId: previous.id } : {}),
         ...(hasRuntimeViewport ? { viewportWidth: viewport.width, viewportHeight: viewport.height } : {}),
         ...(allowPermissionPrompt ? { allowPermissionPrompt: true } : {})
       });
       setCandidates(result.candidates ?? []);
       setPermission(result.permission || "");
-      if (result.ok && result.dataUrl) {
-        setLiveFrame(result.dataUrl);
+      if (result.ok && result.frameId) {
+        const image = result.png
+          ? new Blob([result.png], { type: "image/png" })
+          : previous?.id === result.frameId ? previous.image : undefined;
+        if (!image) return;
+        latestFrame.current = { id: result.frameId, image };
+        setLiveFrame(image);
         if (result.width && result.height) setFrameAspect(result.width / result.height);
         if (syncEditorFrame || !frameRef.current) {
-          frameRef.current = result.dataUrl;
-          setFrame(result.dataUrl);
+          frameRef.current = image;
+          setFrame(image);
         }
         setSourceName(result.sourceName || "Maker Runtime");
         setError("");
@@ -303,9 +313,10 @@ export function RuntimeMirror({
       } else {
         setError(result.error || "runtime_capture_failed");
         if (result.error === "runtime_window_not_found" || result.error === "screen_recording_permission_required") {
-          frameRef.current = "";
-          setFrame("");
-          setLiveFrame("");
+          frameRef.current = undefined;
+          latestFrame.current = undefined;
+          setFrame(undefined);
+          setLiveFrame(undefined);
           setFrameAspect(0);
           if (result.error === "runtime_window_not_found") setSourceId("");
         }
@@ -330,13 +341,11 @@ export function RuntimeMirror({
       setError("screen_recording_permission_required");
       return;
     }
-    void capture(sourceId, false, true);
+    if (!document.hidden) void capture(sourceId, false, true);
     // Keep both panes on the newest engine frame so property edits and
     // transform commits are visible in the edit view as soon as Runtime paints.
-    // 抓屏要枚举全部窗口并做 PNG 编码，属于高开销操作；画面未变化时主进程会
-    // 直接复用缓存帧，因此这里只保留够用的刷新频率，编辑提交另有 60ms 的即时补抓。
     const timer = window.setInterval(
-      () => { if (!document.hidden) void capture(sourceId, false, true, true); },
+      () => void capture(sourceId, false, true, true),
       mode === "live-edit" ? 500 : 1_500
     );
     return () => window.clearInterval(timer);
@@ -717,7 +726,7 @@ export function RuntimeMirror({
                 onContextMenu(hit.id, event.clientX, event.clientY);
               }}
             >
-          {frame ? <img src={frame} alt={`Maker Runtime 实际运行画面：${sourceName}`} draggable={false} /> : (
+          {frameUrl ? <img src={frameUrl} alt={`Maker Runtime 实际运行画面：${sourceName}`} draggable={false} /> : (
             <div className="runtime-mirror-empty">
               <MonitorUp size={36} aria-hidden="true" />
               <strong>{runtimeLive ? "等待捕获 Runtime 窗口" : "Runtime 尚未启动"}</strong>
@@ -836,8 +845,8 @@ export function RuntimeMirror({
                 aria-label="实际 Runtime 只读画面"
                 title="点击请直接操作独立的 Runtime 窗口"
               >
-                {liveFrame || frame
-                  ? <img src={liveFrame || frame} alt={`实际 Runtime 实时画面：${sourceName}`} draggable={false} />
+                {liveFrameUrl || frameUrl
+                  ? <img src={liveFrameUrl || frameUrl} alt={`实际 Runtime 实时画面：${sourceName}`} draggable={false} />
                   : <div className="runtime-live-empty"><MonitorUp size={30} /><strong>实际窗口暂不可采样</strong><small>Runtime 活树仍可编辑；允许 macOS 屏幕录制后会自动恢复画面。</small></div>}
                 {(liveFrame || frame) && <span>只读画面</span>}
               </div>

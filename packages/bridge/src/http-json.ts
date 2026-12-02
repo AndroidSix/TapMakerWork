@@ -9,14 +9,19 @@ export function sendJson(response: ServerResponse, status: number, body: unknown
   response.end(JSON.stringify(body));
 }
 
-export async function readJson(request: IncomingMessage, maxBytes = 1_048_576): Promise<unknown> {
+export async function readRequestBytes(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
-    const data = Buffer.from(chunk);
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += data.length;
     if (size > maxBytes) throw new Error("request_too_large");
     chunks.push(data);
   }
-  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+  return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, size);
+}
+
+export async function readJson(request: IncomingMessage, maxBytes = 1_048_576): Promise<unknown> {
+  const body = await readRequestBytes(request, maxBytes);
+  return body.length ? JSON.parse(body.toString("utf8")) : {};
 }
