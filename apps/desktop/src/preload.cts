@@ -77,6 +77,10 @@ contextBridge.exposeInMainWorld("tapMakerWork", {
       return () => ipcRenderer.removeListener("tapmakerwork:update-prompt", handler);
     }
   },
+  previewIdle: {
+    get: () => ipcRenderer.invoke("tapmakerwork:preview-idle-get"),
+    set: (enabled: boolean) => ipcRenderer.invoke("tapmakerwork:preview-idle-set", enabled)
+  },
   hardwareAcceleration: {
     get: () => ipcRenderer.invoke("tapmakerwork:hardware-get"),
     set: (enabled: boolean) => ipcRenderer.invoke("tapmakerwork:hardware-set", enabled),

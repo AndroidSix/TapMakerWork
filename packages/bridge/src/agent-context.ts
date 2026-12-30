@@ -32,6 +32,8 @@ export const AGENT_FILE_ACTIONS = [
   "read_project_file",
   "convert_lua_ui",
   "workflow_set_objective",
+  "image_compress_run",
+  "image_compress_status",
   "git_status"
 ] as const;
 
@@ -47,6 +49,8 @@ export interface AgentFileRequest {
   limit?: number;
   channel?: LogChannel;
   objective?: string;
+  projectRoot?: string;
+  jobId?: string;
   orientation?: "portrait" | "landscape";
   createdAt?: string;
 }
@@ -159,6 +163,7 @@ export function renderStatusMarkdown(input: PublishAgentContextInput & { preview
 1. 每次改动后重新读：\`STATUS.md\`、\`ui-snapshot.json\`、\`errors.json\`（有 \`preview.png\` 时一并看）。
 2. 写命令到 \`inbox/<id>.json\`，等 \`outbox/<id>.json\`，再读快照。
 3. 也可用 HTTP：\`GET ${input.bridgeUrl}/api/agent/status\`、\`POST ${input.bridgeUrl}/api/agent/command\`。
+4. 用户授权修改素材后，可调用 \`image_compress_run\` 并用 \`image_compress_status\` 查询；仅本地压缩 \`assets/\` 下的图片。
 
 详见 \`CONTEXT.md\`。
 `;
@@ -216,6 +221,8 @@ ${input.runtimeSessionId ? `- Runtime session：\`${input.runtimeSessionId}\`` :
 \`\`\`
 
 支持的 action：${actions}。
+
+图片压缩（先获得用户对素材修改的授权）：\`image_compress_run\` 可传 \`path: "assets/子目录"\`，省略时使用 \`assets\`，只能本地压缩。用返回的 \`result.jobId\` 作为 \`image_compress_status\` 的 \`jobId\` 查询进度；HTTP 调用这两个 action 都要带本页当前项目的 \`projectRoot\`。用 IDE 的「工具 → 图片压缩」查看原图并还原。
 
 HTTP 速查：
 
@@ -351,10 +358,14 @@ function isAgentAction(value: unknown): value is AgentFileAction {
   return typeof value === "string" && (AGENT_FILE_ACTIONS as readonly string[]).includes(value);
 }
 
+function isAgentRequestId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+
 export function parseAgentFileRequest(raw: unknown): AgentFileRequest | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const row = raw as Record<string, unknown>;
-  if (typeof row.id !== "string" || !row.id.trim()) return undefined;
+  if (!isAgentRequestId(row.id)) return undefined;
   if (!isAgentAction(row.action)) return undefined;
   const request: AgentFileRequest = {
     id: row.id.trim(),
@@ -367,6 +378,8 @@ export function parseAgentFileRequest(raw: unknown): AgentFileRequest | undefine
   if (typeof row.limit === "number" && Number.isFinite(row.limit)) request.limit = row.limit;
   if (isLogChannel(row.channel)) request.channel = row.channel;
   if (typeof row.objective === "string") request.objective = row.objective;
+  if (typeof row.projectRoot === "string") request.projectRoot = row.projectRoot;
+  if (typeof row.jobId === "string") request.jobId = row.jobId;
   if (row.orientation === "portrait" || row.orientation === "landscape") request.orientation = row.orientation;
   if (typeof row.createdAt === "string") request.createdAt = row.createdAt;
   return request;

@@ -90,7 +90,7 @@ export function DesktopUpdateCard({ update: desktopUpdate, busy: desktopUpdateBu
           <h3 id="desktop-update-heading">应用更新</h3>
           <p>
             版本清单 version.json · 当前 {desktopUpdate.currentVersion}
-            {desktopUpdate.availableVersion && desktopUpdate.availableVersion !== desktopUpdate.currentVersion
+            {desktopUpdate.phase !== "up-to-date" && desktopUpdate.availableVersion && desktopUpdate.availableVersion !== desktopUpdate.currentVersion
               ? ` · 可更新 ${desktopUpdate.availableVersion}`
               : ""}
             {desktopUpdate.source ? ` · 来源 ${desktopUpdate.source}` : ""}
@@ -163,8 +163,9 @@ export function DesktopUpdateCard({ update: desktopUpdate, busy: desktopUpdateBu
 export function MakerVersionSettings({
   makerVersions,
   nodeVersions,
-  busy: makerVersionBusy,
+  busy,
   onCheck: checkMakerUpdates,
+  onAutoUpdate: setMakerAutoUpdate,
   onSelect: selectMakerVersion,
   onInstallRequired: installRequiredMakerMcp,
   onInstallChannel: installMakerChannel,
@@ -176,6 +177,7 @@ export function MakerVersionSettings({
   nodeVersions: NodeVersionState | undefined;
   busy: MakerVersionBusy;
   onCheck: () => Promise<void>;
+  onAutoUpdate?: (enabled: boolean) => Promise<void>;
   onSelect: (mode: MakerRuntimeMode, version?: string) => Promise<void>;
   onInstallRequired: () => Promise<void>;
   onInstallChannel: (channel: "stable" | "beta") => Promise<void>;
@@ -183,6 +185,8 @@ export function MakerVersionSettings({
   onUpgradeNode: () => Promise<void>;
   onCopy: (text: string) => Promise<void>;
 }) {
+  const autoUpdate = makerVersions?.autoUpdate;
+  const makerVersionBusy = busy || (autoUpdate?.installing ? "auto" : "");
   return (
     <section className="maker-version-settings" aria-labelledby="maker-version-heading">
       <div className="maker-version-heading">
@@ -201,6 +205,22 @@ export function MakerVersionSettings({
         </button>
       </div>
 
+      {setMakerAutoUpdate && (
+        <label className="settings-switch-row">
+          <span><RefreshCw size={15} aria-hidden="true" /><strong>自动更新 Maker MCP 稳定版</strong>
+            <small id="maker-auto-update-hint">{autoUpdate?.installing ? "正在自动更新，完成后继续使用当前通道。" : autoUpdate?.eligible
+              ? "本地预览运行或启动时会推迟，不会切换版本通道。"
+              : "仅跟随稳定版或设备自动且当前为稳定版时生效，不会更新 Beta 或固定版本。"}</small></span>
+          <input
+            type="checkbox"
+            aria-label="自动更新 Maker MCP 稳定版"
+            checked={Boolean(autoUpdate?.enabled && autoUpdate.eligible)}
+            disabled={Boolean(makerVersionBusy) || !autoUpdate?.eligible}
+            aria-describedby="maker-auto-update-hint"
+            onChange={(event) => void setMakerAutoUpdate(event.currentTarget.checked)}
+          />
+        </label>
+      )}
       <button
         className={`maker-auto-option ${makerVersions?.preference.mode === "device" ? "active" : ""}`}
         onClick={() => void selectMakerVersion("device")}

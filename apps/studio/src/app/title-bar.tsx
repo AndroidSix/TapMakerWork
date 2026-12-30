@@ -44,6 +44,7 @@ export function TitleBar({
   return (
     <header className="titlebar">
       <div className="brand"><span className="brand-mark">T</span><strong>TapMakerWork</strong><span className="phase-badge">v{__APP_VERSION__}</span></div>
+      <div className="project-tab-strip">
       <div className="project-tabs" role="tablist" aria-label="已打开项目">
         {openProjects.map((item) => {
           const active = item.root === activeProjectRoot;
@@ -59,7 +60,8 @@ export function TitleBar({
             </div>
           );
         })}
-        <button type="button" className="project-tab-add" aria-label="打开另一个项目" title="打开另一个项目" disabled={projectOpening} onClick={onChooseProject}><Plus size={15} /></button>
+      </div>
+      <button type="button" className="project-tab-add" aria-label="打开另一个项目" title="打开另一个项目" disabled={projectOpening} onClick={onChooseProject}><Plus size={15} /></button>
       </div>
       <div className="runtime-status" role="status">
         {connected ? <Wifi size={14} aria-hidden="true" /> : <WifiOff size={14} aria-hidden="true" />}

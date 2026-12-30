@@ -1,6 +1,6 @@
 {
   "name": "tapmakerwork",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "productName": "TapMakerWork",
   "description": "TapTap Maker visual desktop workspace",
   "author": "androidsup",
@@ -33,34 +33,37 @@
     "smoke:packaged": "node scripts/smoke/packaged-smoke.mjs"
   },
   "devDependencies": {
-    "@electron/notarize": "^3.1.1",
+    "@electron/notarize": "^3.1.2",
     "@eslint/js": "^9.39.5",
-    "concurrently": "^9.2.1",
+    "concurrently": "^10.1.0",
     "cross-env": "^10.0.0",
-    "electron-builder": "^26.15.3",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",
-    "globals": "^17.13.0",
-    "playwright-core": "^1.64.0",
+    "globals": "^17.15.1",
+    "playwright-core": "^1.66.1",
     "typescript": "^5.9.2",
-    "typescript-eslint": "^8.71.1",
-    "vitest": "^5.0.1"
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "monaco-editor": {
-      "dompurify": "3.4.15"
+      "dompurify": "3.5.2"
+    },
+    "electron-updater": {
+      "semver": "7.8.6"
     }
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "electron@44.4.2": true
+    "electron@45.8.2": true
   },
   "config": {
     "electron_mirror": "https://cdn.npmmirror.com/binaries/electron/"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.11"
   },
   "build": {
     "extends": "./electron-builder.yml"

@@ -34,6 +34,7 @@ interface HelperMessage {
   blank?: boolean;
   x?: number;
   y?: number;
+  pid?: number;
 }
 
 // ponytail: PrintWindow, then a screen BitBlt when that frame is black.
@@ -261,6 +262,13 @@ public class TapMakerWin {
 
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
 
+  public static uint ForegroundPid() {
+    uint pid = 0;
+    IntPtr hwnd = GetForegroundWindow();
+    if (hwnd != IntPtr.Zero) GetWindowThreadProcessId(hwnd, out pid);
+    return pid;
+  }
+
   public static string Click(string hwndText, int x, int y) {
     IntPtr hwnd = new IntPtr(long.Parse(hwndText));
     if (!IsWindow(hwnd)) return "missing";
@@ -298,6 +306,7 @@ while ($true) {
     $reqId = $req.id
     switch ($req.op) {
       'list' { Emit @{ id = $reqId; ok = $true; windows = @([TapMakerWin]::List()) } }
+      'foreground' { Emit @{ id = $reqId; ok = $true; pid = [TapMakerWin]::ForegroundPid() } }
       'bounds' {
         $info = [TapMakerWin]::Bounds([string]$req.hwnd)
         if ($null -eq $info) { throw 'runtime_input_window_not_found' }
@@ -387,6 +396,10 @@ export class WindowsRuntime {
       // 系统清理临时目录时会回收
     }
     this.scriptDirectory = undefined;
+  }
+
+  foregroundPid(): Promise<number> {
+    return this.request({ op: "foreground" }).then((message) => Number(message.pid) || 0);
   }
 
   list(): Promise<ListedWindow[]> {

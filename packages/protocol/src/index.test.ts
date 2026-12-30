@@ -125,6 +125,8 @@ describe("maker mcp minimum version", () => {
     expect(isRequiredMakerMcpVersion("0.0.34")).toBe(true);
     expect(isRequiredMakerMcpVersion("0.0.35")).toBe(true);
     expect(isRequiredMakerMcpVersion("0.0.35-beta.1")).toBe(true);
+    expect(isRequiredMakerMcpVersion("0.0.49")).toBe(true);
+    expect(isRequiredMakerMcpVersion("1.0.1")).toBe(true);
   });
 });
 

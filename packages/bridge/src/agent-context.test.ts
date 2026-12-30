@@ -40,6 +40,9 @@ describe("agent-context file channel", () => {
     expect(parseAgentFileRequest({ id: "1", action: "shell" })).toBeUndefined();
     expect(AGENT_FILE_ACTIONS).toContain("capture_frame");
     expect(AGENT_FILE_ACTIONS).toContain("maker_console_open");
+    expect(AGENT_FILE_ACTIONS).toContain("image_compress_run");
+    expect(parseAgentFileRequest({ id: "check-41", action: "image_compress_status", jobId: "job-1", projectRoot: "/project" })).toMatchObject({ jobId: "job-1", projectRoot: "/project" });
+    expect(parseAgentFileRequest({ id: "../outside", action: "image_compress_run" })).toBeUndefined();
   });
 
   it("publishes STATUS / errors / snapshot under .tapmakerwork/ai", () => {

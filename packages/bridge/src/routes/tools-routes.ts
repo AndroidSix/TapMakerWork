@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { resolveInsideProject } from "../project.js";
 import os from "node:os";
 import path from "node:path";
 import type { BridgeEvent } from "@tapmakerwork/protocol";
@@ -38,14 +40,15 @@ export interface ToolsRouteContext {
   broadcast: (event: BridgeEvent) => void;
 }
 
-export function createToolsRoutes({ projectRoot, broadcast }: ToolsRouteContext): BridgeRoute[] {
-  let imageCompressJob: { progress: ImageCompressProgress; controller: AbortController } | undefined;
+export function createToolsRoutes({ projectRoot, broadcast }: ToolsRouteContext) {
+  let imageCompressJob: { progress: ImageCompressProgress; controller: AbortController; agent?: { root: string; id: string } } | undefined;
   const backupDir = path.join(os.tmpdir(), `tapmakerwork-compress-originals-${process.pid}`);
 
-  function startImageCompressJob(target: string, recursive: boolean, force: boolean): ImageCompressProgress {
+  function startImageCompressJob(target: string, recursive: boolean, force: boolean, agent?: { root: string; id: string }): ImageCompressProgress {
     const controller = new AbortController();
     const job = {
       controller,
+      ...(agent ? { agent } : {}),
       progress: { ok: false, state: "running", target: path.resolve(target), total: 0, processed: 0, compressed: 0, skipped: 0, cached: 0, failed: 0, savedBytes: 0, tinyEnabled: false, keyCount: 0, engine: "", files: [], aiCopyText: "", startedAt: new Date().toISOString() } as ImageCompressProgress
     };
     imageCompressJob = job;
@@ -56,6 +59,7 @@ export function createToolsRoutes({ projectRoot, broadcast }: ToolsRouteContext)
       recursive,
       force,
       backupDir,
+      ...(agent ? { localOnly: true, projectRoot: agent.root, projectStillCurrent: () => projectRoot() === agent.root } : {}),
       signal: controller.signal,
       onProgress: (progress) => {
         const finished = progress.files.at(-1);
@@ -75,7 +79,28 @@ export function createToolsRoutes({ projectRoot, broadcast }: ToolsRouteContext)
     return job.progress;
   }
 
-  return [
+  function readAgentImageCompress(root: string, jobId: string) {
+    const job = imageCompressJob;
+    if (projectRoot() !== root) throw new Error("project_changed");
+    if (!job?.agent || job.agent.root !== root || job.agent.id !== jobId) throw new Error("image_compress_job_not_found");
+    const { state, total, processed, compressed, skipped, cached, failed, savedBytes, error } = job.progress;
+    return { jobId, state, total, processed, compressed, skipped, cached, failed, savedBytes, ...(error ? { error: "image_compress_failed" } : {}) };
+  }
+
+  function startAgentImageCompress(root: string, relativePath = "assets") {
+    if (projectRoot() !== root) throw new Error("project_changed");
+    if (imageCompressJob?.progress.state === "running") throw new Error("image_compress_busy");
+    const assets = path.join(fs.realpathSync(root), "assets");
+    const target = resolveInsideProject(root, relativePath);
+    const relative = path.relative(assets, target);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error("image_compress_assets_only");
+    if (!fs.existsSync(target)) throw new Error("image_compress_target_missing");
+    const jobId = randomUUID();
+    startImageCompressJob(target, true, false, { root, id: jobId });
+    return readAgentImageCompress(root, jobId);
+  }
+
+  const routes: BridgeRoute[] = [
     {
       method: "GET",
       path: "/api/community",
@@ -125,6 +150,12 @@ export function createToolsRoutes({ projectRoot, broadcast }: ToolsRouteContext)
           return;
         }
         if (typeof body.index !== "number") throw new Error("file_index_required");
+        const agentRoot = imageCompressJob.agent?.root;
+        const source = imageCompressJob.progress.files[body.index]?.path;
+        if (agentRoot && (projectRoot() !== agentRoot || !source || resolveInsideProject(agentRoot, path.relative(agentRoot, source)) !== source)) {
+          sendJson(response, 409, { error: "image_compress_project_or_path_changed" });
+          return;
+        }
         const file = revertCompressedFile(imageCompressJob.progress, body.index, backupDir);
         broadcast({ type: "log.append", channel: "build", lines: [`已还原原图：${file.path}`] });
         sendJson(response, 200, { job: imageCompressJob.progress });
@@ -284,4 +315,5 @@ export function createToolsRoutes({ projectRoot, broadcast }: ToolsRouteContext)
       }
     }
   ];
+  return { routes, startAgentImageCompress, readAgentImageCompress };
 }

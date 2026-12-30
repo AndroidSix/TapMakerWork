@@ -26,13 +26,14 @@ const nodeVersions: NodeVersionState = {
   upgrade: { manager: "nvm", label: "nvm", command: "nvm install --lts", terminal: "终端", oneClick: false }
 };
 
-function renderMaker(busy: "" | "check" = "") {
+function renderMaker(busy: "" | "check" = "", autoUpdate: NonNullable<MakerVersionState["autoUpdate"]> = { enabled: true, eligible: true, installing: false }) {
   return renderToStaticMarkup(
     <MakerVersionSettings
-      makerVersions={makerVersions}
+      makerVersions={{ ...makerVersions, autoUpdate }}
       nodeVersions={nodeVersions}
       busy={busy}
       onCheck={done}
+      onAutoUpdate={done}
       onSelect={done}
       onInstallRequired={done}
       onInstallChannel={done}
@@ -54,14 +55,23 @@ describe("settings cards", () => {
     expect(html).not.toContain("一键升级");
   });
 
+  it("shows the auto-update switch and prevents edits during installation or on ineligible versions", () => {
+    expect(renderMaker()).toMatch(/<input[^>]*aria-label="自动更新 Maker MCP 稳定版"[^>]*checked=""/);
+    const installing = renderMaker("", { enabled: true, eligible: true, installing: true });
+    expect(installing).toContain("正在自动更新，完成后继续使用当前通道。");
+    expect(installing).toMatch(/<input[^>]*aria-label="自动更新 Maker MCP 稳定版"[^>]*disabled=""/);
+    expect(renderMaker("", { enabled: true, eligible: false, installing: false })).toContain("不会更新 Beta 或固定版本。");
+  });
+
   it("marks the check button busy while checking", () => {
     expect(renderMaker("check")).toContain("检查中…");
   });
 
   it("offers update actions only when a new version is available", () => {
-    const base: DesktopUpdateState = { phase: "up-to-date", currentVersion: "0.1.6", packaged: true };
+    const base: DesktopUpdateState = { phase: "up-to-date", currentVersion: "0.1.6", availableVersion: "0.1.5", packaged: true };
     const latest = renderToStaticMarkup(<DesktopUpdateCard update={base} busy="" onAction={done} onOpenUrl={() => undefined} />);
     expect(latest).toContain("最新");
+    expect(latest).not.toContain("可更新 0.1.5");
     expect(latest).not.toContain("立即更新");
     const available = renderToStaticMarkup(
       <DesktopUpdateCard update={{ ...base, phase: "available", availableVersion: "0.1.7" }} busy="" onAction={done} onOpenUrl={() => undefined} />

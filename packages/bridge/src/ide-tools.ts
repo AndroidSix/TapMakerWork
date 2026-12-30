@@ -492,10 +492,45 @@ function previewDirLogCandidates(previewDir: string): string[] {
   return candidates;
 }
 
+function readLogTail(filename: string, maxLines: number): string[] {
+  if (maxLines <= 0) return [];
+  const fd = fs.openSync(filename, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return [];
+    const chunks: Buffer[] = [];
+    let end = stat.size;
+    let lines = 0;
+    let hasText = false;
+    let nextByte = -1;
+    // Read backwards and stop at a complete line boundary, so UTF-8 can be decoded once.
+    while (end > 0 && lines < maxLines) {
+      const start = Math.max(0, end - 64 * 1024);
+      const buffer = Buffer.allocUnsafe(end - start);
+      const size = fs.readSync(fd, buffer, 0, buffer.length, start);
+      let offset = 0;
+      for (let i = size - 1; i >= 0; i--) {
+        if (buffer[i] === 10) {
+          if (hasText && ++lines === maxLines) { offset = i + 1; break; }
+          hasText = false;
+        } else if (buffer[i] !== 13 || nextByte !== 10) {
+          hasText = true;
+        }
+        nextByte = buffer[i]!;
+      }
+      chunks.push(buffer.subarray(offset, size));
+      end = start;
+    }
+    return Buffer.concat(chunks.reverse()).toString("utf8").split(/\r?\n/).filter(Boolean).slice(-maxLines);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function readFirstLog(candidates: string[], maxLines: number): { lines: string[]; source?: string } {
   for (const candidate of candidates) {
     try {
-      const lines = fs.readFileSync(candidate, "utf8").split(/\r?\n/).filter(Boolean).slice(-maxLines);
+      const lines = readLogTail(candidate, maxLines);
       if (lines.length) return { lines, source: candidate };
     } catch {
       // try next candidate

@@ -1,6 +1,6 @@
 {
   "name": "@tapmakerwork/studio",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,14 +16,14 @@
     "@tapmakerwork/protocol": "*",
     "lucide-react": "^0.468.0",
     "quickjs-emscripten-core": "^0.32.0",
-    "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/react": "^19.1.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.1.9",
     "@vitejs/plugin-react": "^4.7.0",
-    "happy-dom": "^21.0.1",
-    "vite": "^7.1.4"
+    "happy-dom": "^21.0.4",
+    "vite": "^7.3.8"
   }
 }

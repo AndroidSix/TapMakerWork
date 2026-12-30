@@ -7,8 +7,7 @@ directories:
 files:
   - apps/desktop/dist/**/*
   - apps/studio/dist/**/*
-  - packages/bridge/dist-app/**/*
-  - '!packages/bridge/dist-app/native/**'
+  - packages/bridge/dist-app/index.mjs
   - runtime/**/*
   - package.json
 asar: true

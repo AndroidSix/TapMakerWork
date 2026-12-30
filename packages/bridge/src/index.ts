@@ -1,6 +1,7 @@
 import http, { type IncomingMessage } from "node:http";
 import { checkBridgeRequest } from "./request-guard.js";
 import { readJson, readRequestBytes, sendJson } from "./http-json.js";
+import { idlePreviewSession, isSameIdlePreview, singlePlayerAllowsIdleStop, type IdlePreviewSession } from "./preview-idle.js";
 import { findRoute, type BridgeRoute } from "./routes/route-table.js";
 import { createMakerAccountRoutes } from "./routes/maker-account-routes.js";
 import { createLuaRoutes } from "./routes/lua-routes.js";
@@ -36,7 +37,10 @@ import {
   compareMakerVersions,
   discoverNodeRuntime,
   discoverMakerRuntime,
+  followsMakerStable,
   installMakerRuntimeVersion,
+  makerAutoUpdateTarget,
+  makerCliMutationInProgress,
   listInstalledNodeRuntimes,
   listInstalledMakerRuntimes,
   readMakerProjectMeta,
@@ -70,6 +74,7 @@ import {
   classifyRuntimeProject,
   findRuntimeFileStatus,
   listRunningPreviewProjects,
+  listPreviewSessions,
   normalizeUiTree,
   readLocalPreviewStatus,
   type RuntimeSnapshotCache,
@@ -245,6 +250,9 @@ const port = Number(process.env.TAPMAKERWORK_BRIDGE_PORT || 43121);
 const bridgeUrl = `http://${host}:${port}`;
 let makerRuntime = discoverMakerRuntime();
 let makerRemoteVersions: MakerRemoteVersions | undefined;
+let makerVersionMutation: "manual" | "auto" | undefined;
+let makerAutoUpdateTimer: ReturnType<typeof setTimeout> | undefined;
+let bridgeClosing = false;
 let nodeRemoteVersion: NodeRemoteVersion | undefined;
 let nodeUpgradeRunning = false;
 const sandbox = sandboxStatus();
@@ -302,8 +310,21 @@ async function bridgeLocalJson(pathname: string, init?: RequestInit): Promise<un
   return value;
 }
 
-async function executeAgentFileRequest(request: AgentFileRequest): Promise<unknown> {
+async function executeAgentFileRequest(request: AgentFileRequest, expectedRoot: string, viaHttp = false): Promise<unknown> {
+  if (project?.root !== expectedRoot || (request.projectRoot !== undefined && request.projectRoot !== expectedRoot)) throw new Error("project_changed");
+  const localPreview = (action: "start" | "stop" | "refresh") => bridgeLocalJson(`/api/maker/preview/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ projectRoot: expectedRoot })
+  });
   switch (request.action) {
+    case "image_compress_run":
+    case "image_compress_status": {
+      if (viaHttp && !request.projectRoot) throw new Error("project_root_required");
+      if (request.action === "image_compress_run") return tools.startAgentImageCompress(expectedRoot, request.path);
+      if (!request.jobId) throw new Error("job_id_required");
+      return tools.readAgentImageCompress(expectedRoot, request.jobId);
+    }
     case "publish_now":
       publishAgentContextNow(true);
       return { published: true, revision: editor.getSnapshot().revision, previewPng: project ? previewPngExists(project.root) : false };
@@ -312,11 +333,11 @@ async function executeAgentFileRequest(request: AgentFileRequest): Promise<unkno
     case "ui_redo":
       return bridgeLocalJson("/api/ui/redo", { method: "POST" });
     case "maker_preview_start":
-      return bridgeLocalJson("/api/maker/preview/start", { method: "POST" });
+      return localPreview("start");
     case "maker_preview_stop":
-      return bridgeLocalJson("/api/maker/preview/stop", { method: "POST" });
+      return localPreview("stop");
     case "maker_preview_refresh":
-      return bridgeLocalJson("/api/maker/preview/refresh", { method: "POST" });
+      return localPreview("refresh");
     case "maker_preview_status":
       return bridgeLocalJson("/api/maker/preview/status?detail=1");
     case "maker_preview_logs":
@@ -415,14 +436,15 @@ async function executeAgentFileRequest(request: AgentFileRequest): Promise<unkno
 
 async function processAgentInbox(): Promise<void> {
   if (!project || agentInboxBusy) return;
-  const items = listAgentInboxRequests(project.root);
+  const root = project.root;
+  const items = listAgentInboxRequests(root);
   if (!items.length) return;
   agentInboxBusy = true;
   try {
     for (const { file, request } of items) {
       try {
-        const result = await executeAgentFileRequest(request);
-        writeAgentOutbox(project.root, {
+        const result = await executeAgentFileRequest(request, root);
+        writeAgentOutbox(root, {
           id: request.id,
           ok: true,
           action: request.action,
@@ -435,7 +457,7 @@ async function processAgentInbox(): Promise<void> {
           lines: [`AI 文件通道：${request.action} 完成（${request.id}）`]
         });
       } catch (error) {
-        writeAgentOutbox(project.root, {
+        writeAgentOutbox(root, {
           id: request.id,
           ok: false,
           action: request.action,
@@ -674,6 +696,11 @@ function makerVersionsPayload() {
     preference,
     active: makerRuntime,
     installed,
+    autoUpdate: {
+      enabled: preference.autoUpdate !== false,
+      eligible: followsMakerStable(preference, makerRuntime?.version),
+      installing: makerVersionMutation === "auto"
+    },
     channels: {
       stable: {
         installed: stableInstalled?.version,
@@ -710,9 +737,68 @@ function nodeVersionsPayload() {
   };
 }
 
-function refreshSelectedMakerRuntime(): void {
-  makerRuntime = discoverMakerRuntime();
+function refreshSelectedMakerRuntime(selected = discoverMakerRuntime()): void {
+  makerRuntime = selected;
   capabilities.makerCli = Boolean(makerRuntime);
+}
+
+type MakerVersionsChangedEvent = { type: "maker.versions.changed"; activeChanged?: boolean };
+const makerVersionBusyMessage = "Maker MCP 正在安装或更新，请稍后重试。";
+const makerUpdateStartupDelay = 45_000;
+const makerUpdateInterval = 6 * 60 * 60_000;
+const makerUpdateBusyRetry = 5 * 60_000;
+
+function makerAutoUpdateBlocked(): boolean {
+  return bridgeClosing || Boolean(makerVersionMutation) || nodeUpgradeRunning || makerCliMutationInProgress() ||
+    previewCommandsInFlight.size > 0 || listPreviewSessions(probeProcessPresence).length > 0;
+}
+
+async function checkAutomaticMakerUpdate(): Promise<number> {
+  let installing = false;
+  let activeChanged = false;
+  let checked = false;
+  let target: string | undefined;
+  const log = (line: string) => {
+    process.stdout.write(`[TapMakerWork] ${line}\n`);
+    broadcast({ type: "log.append", channel: "agent", lines: [line] });
+  };
+  try {
+    const preference = readMakerRuntimePreference();
+    if (preference.autoUpdate === false || !followsMakerStable(preference, makerRuntime?.version)) return makerUpdateInterval;
+    if (makerAutoUpdateBlocked()) return makerUpdateBusyRetry;
+    makerRemoteVersions = await checkMakerRuntimeUpdates();
+    checked = true;
+    const current = discoverMakerRuntime();
+    target = makerAutoUpdateTarget(readMakerRuntimePreference(), current?.version, makerRemoteVersions.publishedStable);
+    if (!target || !current) return makerUpdateInterval;
+    if (makerAutoUpdateBlocked()) return makerUpdateBusyRetry;
+    makerVersionMutation = "auto";
+    installing = true;
+    broadcast({ type: "maker.versions.changed" });
+    log(`正在自动更新 Maker MCP：${current.version} → ${target}。`);
+    await installMakerRuntimeVersion(target, undefined, { runtimeOnly: true });
+    const selected = discoverMakerRuntime();
+    if (selected?.version !== target) throw new Error("自动更新的稳定版未成为当前选中版本");
+    refreshSelectedMakerRuntime(selected);
+    activeChanged = true;
+    log(`Maker MCP 已自动更新到 ${target}，版本通道保持不变。`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(target ? `Maker MCP 自动更新 ${target} 失败，保留当前版本：${message}` : `Maker MCP 自动检查更新失败：${message}`);
+  } finally {
+    if (installing) makerVersionMutation = undefined;
+    if (checked && !bridgeClosing) broadcast({ type: "maker.versions.changed", activeChanged });
+  }
+  return makerUpdateInterval;
+}
+
+function scheduleMakerAutoUpdate(delay: number): void {
+  if (bridgeClosing) return;
+  clearTimeout(makerAutoUpdateTimer);
+  makerAutoUpdateTimer = setTimeout(() => {
+    void checkAutomaticMakerUpdate().then(scheduleMakerAutoUpdate);
+  }, delay);
+  makerAutoUpdateTimer.unref();
 }
 
 const requestGuardOptions = { bridgeHost: `${host}:${port}`, allowDevOrigin: process.env.TAPMAKERWORK_PACKAGED !== "1" };
@@ -726,6 +812,12 @@ function guardRequest(request: IncomingMessage, pathname: string): ReturnType<ty
 }
 
 const previewAccountHomes = new Map<string, string>();
+const idlePreviewOwners = new Map<string, IdlePreviewSession & { home: string; since: number }>();
+const previewCommandsInFlight = new Set<string>();
+
+function knownIdlePreview(root: string, home: string): IdlePreviewSession | undefined {
+  return idlePreviewSession(root, readLocalPreviewStatus(root, probeProcessPresence, [path.join(home, "preview")]));
+}
 
 /** Prefer explicit projectRoot from client; fall back to Bridge 当前打开的项目。 */
 function resolveAccountsProjectRoot(candidate?: string | null): string | undefined {
@@ -815,13 +907,15 @@ function collectFeedbackContext() {
   };
 }
 
+const tools = createToolsRoutes({ projectRoot: () => project?.root, broadcast });
+
 const routeTable: BridgeRoute[] = [
   ...createFeedbackRoutes({ bridgeLog, collectContext: collectFeedbackContext, outputDir: defaultFeedbackDir }),
   ...createLuaRoutes({ projectRoot: () => project?.root }),
   ...createAssetRoutes({ projectRoot: () => project?.root }),
   ...createRuntimeRoutes({ presence: probeProcessPresence, currentProjectRoot: () => project?.root }),
   ...createGitRoutes({ broadcast, currentProject: () => project, currentMakerRuntime: () => makerRuntime, freshAccount, previewHome }),
-  ...createToolsRoutes({ projectRoot: () => project?.root, broadcast }),
+  ...tools.routes,
   ...createMakerAccountRoutes({
     broadcast,
     currentMakerRuntime: () => makerRuntime,
@@ -848,6 +942,11 @@ const server = http.createServer(async (request, response) => {
       });
       response.end();
     } else if (route) {
+      if (makerVersionMutation === "auto" && request.method === "POST" &&
+          ["/api/maker/accounts/global", "/api/maker/accounts/remove"].includes(url.pathname)) {
+        sendJson(response, 409, { error: makerVersionBusyMessage });
+        return;
+      }
       await route.handle({ request, response, url });
     } else if (request.method === "GET" && url.pathname === "/api/health") {
       const fileStatus = syncRuntimeFileChannel();
@@ -1700,14 +1799,22 @@ const server = http.createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname === "/api/node/versions") {
       if (url.searchParams.get("refresh") === "1") nodeRemoteVersion = await checkNodeRuntimeUpdates();
       sendJson(response, 200, nodeVersionsPayload());
+    } else if (request.method === "POST" && url.pathname === "/api/maker/version/auto-update") {
+      const body = await readJson(request) as { enabled?: boolean };
+      if (typeof body?.enabled !== "boolean") throw new Error("invalid_maker_auto_update_setting");
+      if (makerVersionMutation) return sendJson(response, 409, { error: makerVersionBusyMessage });
+      writeMakerRuntimePreference({ ...readMakerRuntimePreference(), autoUpdate: body.enabled });
+      broadcast({ type: "maker.versions.changed" });
+      sendJson(response, 200, makerVersionsPayload());
     } else if (request.method === "POST" && url.pathname === "/api/maker/version/select") {
       const body = await readJson(request) as { mode?: MakerRuntimeMode; version?: string };
+      if (makerVersionMutation) return sendJson(response, 409, { error: makerVersionBusyMessage });
       if (!body.mode || !["device", "stable", "beta", "version"].includes(body.mode)) throw new Error("invalid_maker_runtime_mode");
       const installed = listInstalledMakerRuntimes();
       if (body.mode === "version" && !installed.some((runtime) => runtime.version === body.version)) throw new Error("maker_version_not_installed");
       if (body.mode === "stable" && !installed.some((runtime) => !runtime.version.includes("-"))) throw new Error("maker_stable_not_installed");
       if (body.mode === "beta" && !installed.some((runtime) => runtime.version.includes("-"))) throw new Error("maker_beta_not_installed");
-      writeMakerRuntimePreference({ mode: body.mode, version: body.mode === "version" ? body.version : undefined });
+      writeMakerRuntimePreference({ ...readMakerRuntimePreference(), mode: body.mode, version: body.mode === "version" ? body.version : undefined });
       refreshSelectedMakerRuntime();
       broadcast({ type: "log.append", channel: "agent", lines: [`Maker MCP 已切换为 ${body.mode === "device" ? "设备自动" : makerRuntime?.version ?? body.mode}`] });
       sendJson(response, 200, { ok: true, ...makerVersionsPayload() });
@@ -1715,21 +1822,29 @@ const server = http.createServer(async (request, response) => {
       const body = await readJson(request) as { channel?: "stable" | "beta"; version?: string };
       const pinned = typeof body.version === "string" && body.version !== "" ? body.version : undefined;
       if (!pinned && body.channel !== "stable" && body.channel !== "beta") throw new Error("invalid_maker_update_channel");
-      let target = pinned;
-      if (!target) {
-        makerRemoteVersions = await checkMakerRuntimeUpdates();
-        target = makerRemoteVersions[body.channel!];
-        if (!target) throw new Error(`maker_${body.channel}_version_unavailable`);
+      if (makerVersionMutation || nodeUpgradeRunning) return sendJson(response, 409, { error: makerVersionBusyMessage });
+      makerVersionMutation = "manual";
+      try {
+        let target = pinned;
+        if (!target) {
+          makerRemoteVersions = await checkMakerRuntimeUpdates();
+          target = makerRemoteVersions[body.channel!];
+          if (!target) throw new Error(`maker_${body.channel}_version_unavailable`);
+        }
+        const label = pinned ? target : body.channel === "stable" ? "稳定版" : "Beta";
+        broadcast({ type: "log.append", channel: "build", lines: [`正在安装 Maker MCP ${target}（${label}）…`] });
+        const result = await installMakerRuntimeVersion(target);
+        if (!listInstalledMakerRuntimes().some((runtime) => runtime.version === target)) throw new Error("maker_install_not_found_after_upgrade");
+        const preference = readMakerRuntimePreference();
+        writeMakerRuntimePreference(pinned ? { ...preference, mode: "version", version: target } : { ...preference, mode: body.channel! });
+        refreshSelectedMakerRuntime();
+        broadcast({ type: "log.append", channel: "build", lines: [`Maker CLI ${target} 安装完成，TapMakerWork 已切换。`] });
+        sendJson(response, 200, { ok: true, result, ...makerVersionsPayload() });
+      } finally {
+        makerVersionMutation = undefined;
       }
-      const label = pinned ? target : body.channel === "stable" ? "稳定版" : "Beta";
-      broadcast({ type: "log.append", channel: "build", lines: [`正在安装 Maker MCP ${target}（${label}）…`] });
-      const result = await installMakerRuntimeVersion(target);
-      if (!listInstalledMakerRuntimes().some((runtime) => runtime.version === target)) throw new Error("maker_install_not_found_after_upgrade");
-      writeMakerRuntimePreference(pinned ? { mode: "version", version: target } : { mode: body.channel! });
-      refreshSelectedMakerRuntime();
-      broadcast({ type: "log.append", channel: "build", lines: [`Maker CLI ${target} 安装完成，TapMakerWork 已切换。`] });
-      sendJson(response, 200, { ok: true, result, ...makerVersionsPayload() });
     } else if (request.method === "POST" && url.pathname === "/api/node/upgrade") {
+      if (makerVersionMutation) return sendJson(response, 409, { error: makerVersionBusyMessage });
       if (nodeUpgradeRunning) throw new Error("node_upgrade_in_progress");
       const plan = planNodeUpgrade(discoverNodeRuntime(), { latestLts: nodeRemoteVersion?.stable });
       if (!plan.run) {
@@ -1752,6 +1867,7 @@ const server = http.createServer(async (request, response) => {
         nodeUpgradeRunning = false;
       }
     } else if (request.method === "POST" && url.pathname === "/api/node/version/sync") {
+      if (makerVersionMutation) return sendJson(response, 409, { error: makerVersionBusyMessage });
       refreshSelectedMakerRuntime();
       const node = discoverNodeRuntime();
       broadcast({ type: "log.append", channel: "build", lines: [`已重新同步系统 Node.js：${node.version}（${node.executable}）`] });
@@ -1839,22 +1955,51 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, 200, { ...logs, supervisorLogPath });
     } else if (request.method === "GET" && url.pathname === "/api/maker/preview/running") {
       sendJson(response, 200, { projects: listRunningPreviewProjects((pid) => probeProcessPresence(pid) === "alive") });
+    } else if (request.method === "GET" && url.pathname === "/api/maker/preview/idle-sessions") {
+      const sessions: IdlePreviewSession[] = [];
+      for (const [key, owner] of idlePreviewOwners) {
+        if (previewCommandsInFlight.has(key)) continue;
+        const current = knownIdlePreview(owner.projectRoot, owner.home);
+        if (!current || !isSameIdlePreview(owner, current)) idlePreviewOwners.delete(key);
+        else if (Date.now() - owner.since >= 30 * 60_000 && singlePlayerAllowsIdleStop(owner.projectRoot)) sessions.push(current);
+      }
+      sendJson(response, 200, { sessions });
     } else if (request.method === "POST" && ["start", "stop", "refresh"].some((command) => url.pathname === `/api/maker/preview/${command}`)) {
       if (!makerRuntime) throw new Error("maker_cli_not_found");
-      const body = await readJson(request) as { projectRoot?: string };
-      const previewRoot = resolveAccountsProjectRoot(body.projectRoot);
+      const body = await readJson(request) as { projectRoot?: string; idleSession?: IdlePreviewSession };
+      if (body.projectRoot !== undefined && (typeof body.projectRoot !== "string" || !body.projectRoot.trim())) {
+        return sendJson(response, 400, { error: "invalid_project_path" });
+      }
+      const previewRoot = body.projectRoot === undefined ? project?.root : resolveProjectRoot(body.projectRoot).root;
       if (!previewRoot) throw new Error("project_not_open");
       const command = url.pathname.split("/").at(-1) as "start" | "stop" | "refresh";
+      const targetsCurrentProject = () => command === "stop" || project?.root === previewRoot;
+      if (!targetsCurrentProject()) return sendJson(response, 409, { error: "project_changed" });
       const previewKey = projectAccountKey(previewRoot);
-      const account = command === "start" ? await accountFor(previewRoot) : undefined;
-      if (account) {
-        previewAccountHomes.set(previewKey, account.home);
-        broadcast({ type: "log.append", channel: "runtime", lines: [accountNote(account)] });
+      const owner = idlePreviewOwners.get(previewKey);
+      if (makerVersionMutation === "auto") return sendJson(response, 409, { error: makerVersionBusyMessage });
+      if (previewCommandsInFlight.has(previewKey)) {
+        sendJson(response, 409, { error: "preview_command_in_progress" });
+        return;
       }
-      const home = account?.home ?? await previewHome(previewRoot);
-      const target = previewRoot === project?.root ? "" : `（${path.basename(previewRoot)}）`;
-      broadcast({ type: "log.append", channel: "runtime", lines: [`Maker preview ${command}${target}…`] });
+      previewCommandsInFlight.add(previewKey);
+      let account: AccountResolution | undefined;
       try {
+        account = command === "start" ? await accountFor(previewRoot) : undefined;
+        const home = body.idleSession && owner ? owner.home : account?.home ?? await previewHome(previewRoot);
+        if (!targetsCurrentProject()) return sendJson(response, 409, { error: "project_changed" });
+        const before = knownIdlePreview(previewRoot, home);
+        if (body.idleSession && (command !== "stop" || !isSameIdlePreview(owner, body.idleSession) ||
+            !isSameIdlePreview(before, owner) || !owner || Date.now() - owner.since < 30 * 60_000 || !singlePlayerAllowsIdleStop(previewRoot))) {
+          sendJson(response, 409, { error: "idle_preview_session_changed" });
+          return;
+        }
+        if (account) {
+          previewAccountHomes.set(previewKey, account.home);
+          broadcast({ type: "log.append", channel: "runtime", lines: [accountNote(account)] });
+        }
+        const target = previewRoot === project?.root ? "" : `（${path.basename(previewRoot)}）`;
+        broadcast({ type: "log.append", channel: "runtime", lines: [body.idleSession ? `本地预览长时间闲置，正在停止${target}…` : `Maker preview ${command}${target}…`] });
         const result = command === "start"
           ? await runMakerPreviewStartWithRecovery(makerRuntime, previewRoot, 60_000, (message) => {
             broadcast({ type: "log.append", channel: "runtime", lines: [message] });
@@ -1868,6 +2013,7 @@ const server = http.createServer(async (request, response) => {
           return;
         }
         if (command === "stop") {
+          idlePreviewOwners.delete(previewKey);
           previewAccountHomes.delete(previewKey);
           if (previewRoot === project?.root) {
             delete runtimeSnapshotCache.entry;
@@ -1876,8 +2022,12 @@ const server = http.createServer(async (request, response) => {
             runtimeSessionId = undefined;
             runtimeScene = "idle";
           }
+        } else if ((command === "start" && !before) || isSameIdlePreview(before, owner)) {
+          const current = knownIdlePreview(previewRoot, home);
+          if (current) idlePreviewOwners.set(previewKey, { ...current, home, since: Date.now() });
+          else idlePreviewOwners.delete(previewKey);
         }
-        broadcast({ type: "log.append", channel: "runtime", lines: [`Maker preview ${command} 完成。`] });
+        broadcast({ type: "log.append", channel: "runtime", lines: [body.idleSession ? `本地预览已因闲置自动停止${target}。` : `Maker preview ${command} 完成。`] });
         sendJson(response, 200, result);
       } catch (error) {
         const message = withAccountHint(formatMakerPreviewError(error), account?.label ?? "当前账号");
@@ -1886,6 +2036,8 @@ const server = http.createServer(async (request, response) => {
           error: message,
           recoverable: isPreviewSupervisorUnreachable(error)
         });
+      } finally {
+        previewCommandsInFlight.delete(previewKey);
       }
     } else if (request.method === "GET" && url.pathname === "/api/preview/panel") {
       if (!project) throw new Error("project_not_open");
@@ -1945,6 +2097,7 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, 200, { errors: agentErrors, logs: recentAgentLogs });
     } else if (request.method === "POST" && url.pathname === "/api/agent/command") {
       if (!project) throw new Error("project_not_open");
+      const root = project.root;
       const body = await readJson(request) as unknown;
       const parsed = parseAgentFileRequest(body)
         || parseAgentFileRequest({
@@ -1955,8 +2108,8 @@ const server = http.createServer(async (request, response) => {
         });
       if (!parsed) throw new Error("invalid_agent_command");
       try {
-        const result = await executeAgentFileRequest(parsed);
-        writeAgentOutbox(project.root, {
+        const result = await executeAgentFileRequest(parsed, root, true);
+        writeAgentOutbox(root, {
           id: parsed.id,
           ok: true,
           action: parsed.action,
@@ -1968,7 +2121,7 @@ const server = http.createServer(async (request, response) => {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         agentErrors = pushAgentError(agentErrors, "agent", `${parsed.action}: ${message}`);
-        writeAgentOutbox(project.root, {
+        writeAgentOutbox(root, {
           id: parsed.id,
           ok: false,
           action: parsed.action,
@@ -2014,7 +2167,7 @@ server.on("upgrade", (request, socket, head) => {
   wss.handleUpgrade(request, socket, head, (ws) => wss.emit("connection", ws, request));
 });
 
-function broadcast(event: BridgeEvent): void {
+function broadcast(event: BridgeEvent | MakerVersionsChangedEvent): void {
   const payload = JSON.stringify(event);
   for (const socket of sockets) if (socket.readyState === WebSocket.OPEN) socket.send(payload);
   if (event.type === "log.append") rememberAgentLog(event.channel, event.lines);
@@ -2050,6 +2203,7 @@ server.listen(port, host, () => {
   process.stdout.write(`[TapMakerWork] Bridge listening on http://${host}:${port}\n`);
   process.stdout.write(`[TapMakerWork] Agent file channel: project/.tapmakerwork/ai\n`);
   if (project) publishAgentContextNow(true);
+  scheduleMakerAutoUpdate(makerUpdateStartupDelay);
 });
 
 // 收件箱要灵敏（Agent 等待回执），但 Runtime 文件通道同步与 STATUS 发布是纯文件 IO，
@@ -2070,6 +2224,8 @@ const agentChannelTimer = setInterval(() => {
 }, 2_000);
 
 function shutdown(): void {
+  bridgeClosing = true;
+  clearTimeout(makerAutoUpdateTimer);
   clearInterval(agentInboxTimer);
   clearInterval(agentChannelTimer);
   if (project) {
