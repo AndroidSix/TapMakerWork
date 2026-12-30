@@ -7,6 +7,7 @@ import { listAccountHomes } from "./maker-accounts.js";
 import { createPrivateBrowserOverride } from "./private-browser.js";
 
 const MAKER_PACKAGE = "@taptap/maker";
+const NPM_REGISTRY = "https://registry.npmjs.org";
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 
 export type MakerRuntimeMode = "device" | "stable" | "beta" | "version";
@@ -14,10 +15,12 @@ export type MakerRuntimeMode = "device" | "stable" | "beta" | "version";
 export interface MakerRuntimePreference {
   mode: MakerRuntimeMode;
   version?: string | undefined;
+  autoUpdate?: boolean;
 }
 
 export interface MakerRemoteVersions {
   stable?: string | undefined;
+  publishedStable?: string | undefined;
   beta?: string | undefined;
   versions: string[];
   checkedAt: string;
@@ -296,8 +299,9 @@ export function installNodeRuntimeVersion(
 export function readMakerRuntimePreference(preferenceFile = makerPreferenceFile()): MakerRuntimePreference {
   try {
     const value = JSON.parse(fs.readFileSync(preferenceFile, "utf8")) as Partial<MakerRuntimePreference>;
-    if (value.mode === "device" || value.mode === "stable" || value.mode === "beta") return { mode: value.mode };
-    if (value.mode === "version" && typeof value.version === "string" && VERSION_PATTERN.test(value.version)) return { mode: "version", version: value.version };
+    const settings = typeof value.autoUpdate === "boolean" ? { autoUpdate: value.autoUpdate } : {};
+    if (value.mode === "device" || value.mode === "stable" || value.mode === "beta") return { mode: value.mode, ...settings };
+    if (value.mode === "version" && typeof value.version === "string" && VERSION_PATTERN.test(value.version)) return { mode: "version", version: value.version, ...settings };
   } catch {
     // Missing or invalid preferences intentionally fall back to the device default.
   }
@@ -305,9 +309,10 @@ export function readMakerRuntimePreference(preferenceFile = makerPreferenceFile(
 }
 
 export function writeMakerRuntimePreference(preference: MakerRuntimePreference, preferenceFile = makerPreferenceFile()): void {
+  const settings = typeof preference.autoUpdate === "boolean" ? { autoUpdate: preference.autoUpdate } : {};
   const normalized = preference.mode === "version"
-    ? { mode: "version" as const, version: preference.version }
-    : { mode: preference.mode };
+    ? { mode: "version" as const, version: preference.version, ...settings }
+    : { mode: preference.mode, ...settings };
   if (normalized.mode === "version" && (!normalized.version || !VERSION_PATTERN.test(normalized.version))) throw new Error("invalid_maker_version");
   fs.mkdirSync(path.dirname(preferenceFile), { recursive: true });
   const temporary = `${preferenceFile}.${process.pid}.tmp`;
@@ -330,8 +335,25 @@ export function discoverMakerRuntime(): MakerRuntime | undefined {
   return selectMakerRuntime(listInstalledMakerRuntimes(), readMakerRuntimePreference());
 }
 
+function isStableMakerVersion(version: string | undefined): version is string {
+  return typeof version === "string" && VERSION_PATTERN.test(version) && !version.includes("-");
+}
+
+export function followsMakerStable(preference: MakerRuntimePreference, version: string | undefined): boolean {
+  return (preference.mode === "stable" || preference.mode === "device") && isStableMakerVersion(version);
+}
+
+export function makerAutoUpdateTarget(
+  preference: MakerRuntimePreference,
+  current: string | undefined,
+  publishedStable: string | undefined
+): string | undefined {
+  if (preference.autoUpdate === false || !followsMakerStable(preference, current) || !current || !isStableMakerVersion(publishedStable)) return;
+  if (compareMakerVersions(publishedStable, current) > 0) return publishedStable;
+}
+
 export async function checkMakerRuntimeUpdates(fetchImpl: typeof fetch = fetch): Promise<MakerRemoteVersions> {
-  const response = await fetchImpl("https://registry.npmjs.org/@taptap%2fmaker", {
+  const response = await fetchImpl(`${NPM_REGISTRY}/@taptap%2fmaker`, {
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(10_000)
   });
@@ -340,10 +362,11 @@ export async function checkMakerRuntimeUpdates(fetchImpl: typeof fetch = fetch):
   const versions = Object.keys(data.versions ?? {}).filter((version) => VERSION_PATTERN.test(version)).sort(compareMakerVersions).reverse();
   const stableTag = data["dist-tags"]?.latest;
   const betaTag = data["dist-tags"]?.beta;
-  const stable = stableTag && VERSION_PATTERN.test(stableTag) && !parsedVersion(stableTag)?.prerelease.length ? stableTag : undefined;
+  const stable = isStableMakerVersion(stableTag) ? stableTag : undefined;
   const beta = betaTag && VERSION_PATTERN.test(betaTag) && parsedVersion(betaTag)?.prerelease.length ? betaTag : undefined;
   return {
     stable: stable ?? versions.find((version) => !parsedVersion(version)?.prerelease.length),
+    publishedStable: stable && versions.includes(stable) ? stable : undefined,
     beta: beta ?? versions.find((version) => Boolean(parsedVersion(version)?.prerelease.length)),
     versions: versions.slice(0, 20),
     checkedAt: new Date().toISOString()
@@ -368,46 +391,96 @@ export function resolveNpxExecutable(nodeExecutable: string): string | undefined
   return undefined;
 }
 
-export function installMakerRuntimeVersion(version: string, timeoutMs = 10 * 60_000): Promise<unknown> {
-  if (!VERSION_PATTERN.test(version)) return Promise.reject(new Error("invalid_maker_version"));
+let makerCliMutations = 0;
+let makerRuntimeOnlyInstallRunning = false;
+
+export function makerCliMutationInProgress(): boolean {
+  return makerCliMutations > 0;
+}
+
+export async function installMakerRuntimeVersion(
+  version: string,
+  timeoutMs = 10 * 60_000,
+  options?: { runtimeOnly?: boolean }
+): Promise<unknown> {
+  if (!VERSION_PATTERN.test(version)) throw new Error("invalid_maker_version");
+  if (options?.runtimeOnly && (makerCliMutationInProgress() || makerRuntimeOnlyInstallRunning)) throw new Error("maker_cli_busy");
   const node = discoverNodeRuntime();
+  // The official self verifier materializes and verifies the runtime without rewriting other IDEs' MCP registrations.
+  const command = options?.runtimeOnly ? ["mcp", "verify"] : ["upgrade"];
   const launch = resolveNpmToolLaunch("npx", node.executable, [
-    "-y", "--package", `${MAKER_PACKAGE}@${version}`, "taptap-maker", "upgrade", "--launcher", "self", "--json"
+    "-y", ...(options?.runtimeOnly ? [`--registry=${NPM_REGISTRY}`] : []),
+    "--package", `${MAKER_PACKAGE}@${version}`, "taptap-maker", ...command, "--launcher", "self", "--json"
   ]);
-  if (!launch) return Promise.reject(new Error("未找到 npx。请先安装带 npm 的 Node.js，再重试升级。"));
+  if (!launch) throw new Error("未找到 npx。请先安装带 npm 的 Node.js，再重试升级。");
   const cache = path.join(os.homedir(), ".taptap-maker", "cache", "npm");
   fs.mkdirSync(cache, { recursive: true });
-  return new Promise((resolve, reject) => {
-    const child = spawn(launch.command, launch.args, {
-      cwd: os.homedir(),
-      shell: false,
-      windowsHide: true,
-      windowsVerbatimArguments: launch.windowsVerbatimArguments,
-      env: {
-        ...process.env,
-        npm_config_cache: cache,
-        PATH: [path.dirname(node.executable), process.env.PATH].filter(Boolean).join(path.delimiter)
-      },
-      stdio: ["ignore", "pipe", "pipe"]
+  let stagingHome: string | undefined;
+  try {
+    if (options?.runtimeOnly) {
+      const runtimeRoot = makerRuntimeRoot();
+      fs.mkdirSync(runtimeRoot, { recursive: true });
+      stagingHome = fs.mkdtempSync(path.join(fs.realpathSync(runtimeRoot), ".tapmakerwork-update-"));
+      makerRuntimeOnlyInstallRunning = true;
+    }
+    const result = await new Promise<unknown>((resolve, reject) => {
+      const child = spawn(launch.command, launch.args, {
+        cwd: stagingHome ?? os.homedir(),
+        shell: false,
+        windowsHide: true,
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
+        env: {
+          ...process.env,
+          ...(stagingHome ? { TAPTAP_MAKER_HOME: stagingHome, TAPTAP_MAKER_LEGACY_NO_HANDOFF: "1" } : {}),
+          npm_config_cache: cache,
+          PATH: [path.dirname(node.executable), process.env.PATH].filter(Boolean).join(path.delimiter)
+        },
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGTERM");
+      }, timeoutMs);
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (value: string) => { stdout += value; });
+      child.stderr.on("data", (value: string) => { stderr += value; });
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        if (timedOut) return reject(new Error("maker_upgrade_timeout"));
+        if (code !== 0) return reject(new Error(stderr.trim() || stdout.trim() || `maker_upgrade_exit_${code}`));
+        const lines = stdout.trim().split(/\r?\n/).filter(Boolean).reverse();
+        for (const line of lines) {
+          try { resolve(JSON.parse(line)); return; } catch { /* progress output can precede JSON */ }
+        }
+        resolve({ output: stdout.trim() });
+      });
     });
-    let stdout = "";
-    let stderr = "";
-    const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (value: string) => { stdout += value; });
-    child.stderr.on("data", (value: string) => { stderr += value; });
-    child.once("error", reject);
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return reject(new Error(stderr.trim() || stdout.trim() || `maker_upgrade_exit_${code}`));
-      const lines = stdout.trim().split(/\r?\n/).filter(Boolean).reverse();
-      for (const line of lines) {
-        try { resolve(JSON.parse(line)); return; } catch { /* progress output can precede JSON */ }
+    const payload = result as { ok?: boolean; error?: string } | undefined;
+    if (payload?.ok === false) throw new Error(payload.error || "maker_upgrade_failed");
+    if (stagingHome) {
+      const stagedVersion = path.join(stagingHome, "mcp-runtime", version);
+      if (payload?.ok !== true || !fs.existsSync(path.join(stagedVersion, "dist", "maker.js"))) {
+        throw new Error("maker_verified_runtime_not_found");
       }
-      resolve({ ok: true, output: stdout.trim() });
-    });
-  });
+      // Staging is on the same filesystem; neither a partial copy nor an unverified version becomes selectable.
+      const target = path.join(path.dirname(stagingHome), version);
+      fs.renameSync(stagedVersion, target);
+    }
+    return result;
+  } finally {
+    if (stagingHome) {
+      makerRuntimeOnlyInstallRunning = false;
+      try { fs.rmSync(stagingHome, { recursive: true, force: true, maxRetries: 2 }); } catch { /* An orphaned staging directory is not selectable. */ }
+    }
+  }
 }
 
 function runMakerArgs(
@@ -418,7 +491,9 @@ function runMakerArgs(
   home?: string,
   extraEnv?: NodeJS.ProcessEnv
 ): Promise<unknown> {
-  const env = { ...process.env, ...extraEnv };
+  const readOnly = args[0] === "apps" || (args[0] === "preview" && (args[1] === "status" || args[1] === "logs"));
+  if (!readOnly && makerRuntimeOnlyInstallRunning) return Promise.reject(new Error("Maker MCP 正在自动更新，请稍后重试。"));
+  const env: NodeJS.ProcessEnv = { ...process.env, TAPTAP_MAKER_LEGACY_NO_HANDOFF: "1", ...extraEnv };
   if (home) env.TAPTAP_MAKER_HOME = home;
   const cliArgs = project ? [...args, "--target-dir", project, "--json"] : [...args, "--json"];
   return new Promise((resolve, reject) => {
@@ -429,6 +504,7 @@ function runMakerArgs(
       stdio: ["ignore", "pipe", "pipe"],
       env
     });
+    if (!readOnly) makerCliMutations += 1;
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
@@ -438,6 +514,7 @@ function runMakerArgs(
     child.stderr.on("data", (value: string) => { stderr += value; });
     child.once("error", reject);
     child.once("close", (code) => {
+      if (!readOnly) makerCliMutations -= 1;
       clearTimeout(timer);
       if (code !== 0) {
         reject(new Error(stderr.trim() || stdout.trim() || `maker_exit_${code}`));

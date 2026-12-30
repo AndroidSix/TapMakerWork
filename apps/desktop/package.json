@@ -1,6 +1,6 @@
 {
   "name": "@tapmakerwork/desktop",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "private": true,
   "type": "module",
   "main": "dist/main.js",
@@ -11,8 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^24.3.0",
-    "electron": "^44.4.2",
-    "wait-on": "^8.0.4"
+    "@types/node": "^24.19.5",
+    "electron": "45.8.2",
+    "wait-on": "^9.5.1"
   }
 }

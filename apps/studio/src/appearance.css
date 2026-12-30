@@ -1,0 +1,156 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  --bg: light-dark(#f0f0f2, #19191b);
+  --panel: light-dark(#fbfbfc, #232326);
+  --chrome: light-dark(#f2f2f4, #2e2e32);
+  --sidebar: light-dark(#f0f0f2, #29292d);
+  --canvas: light-dark(#e7e7ea, #18181a);
+  --raised: light-dark(#eeeef1, #303034);
+  --border: light-dark(#d7d7de, #414147);
+  --border-soft: light-dark(#e3e3e8, #35353a);
+  --text: light-dark(#23232a, #f1f1f4);
+  --muted: light-dark(#5e606a, #b5b6c0);
+  --focus: light-dark(#24539b, #bfcfff);
+  --success: light-dark(#216d50, #89cfaf);
+  --warning: light-dark(#855406, #e5bd91);
+  --danger: light-dark(#ad302c, #ff9b91);
+  --control: light-dark(#ececf0, #2c2c30);
+  --selected: light-dark(#dce8fa, #38394a);
+  --primary: light-dark(#2257b2, #315eb6);
+}
+
+:root[data-appearance="light"] { color-scheme: light; }
+:root[data-appearance="dark"] { color-scheme: dark; }
+
+.app-shell, .welcome-window { background: var(--bg); }
+
+.titlebar,
+.commandbar,
+.statusbar {
+  color: var(--text);
+  background: var(--chrome);
+  border-color: var(--border);
+}
+.titlebar { min-height: 0; }
+.statusbar { min-width: 0; gap: 12px; white-space: nowrap; color: var(--muted); }
+.statusbar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.statusbar-button { flex: none; }
+.statusbar-button.is-live { color: var(--success); }
+.statusbar-button:hover { background: var(--raised); }
+.project-tab,
+.project-chip,
+.project-tab-add,
+.account-switcher > button {
+  background: var(--control);
+  border-color: var(--border);
+  color: var(--muted);
+}
+.project-tab.active { color: var(--text); background: var(--panel); border-color: var(--border); box-shadow: none; }
+.project-tab-close,
+.project-close-button { color: var(--muted); }
+.project-tab-add:hover:not(:disabled),
+.project-close-button:hover:not(:disabled),
+.project-tab-close:hover:not(:disabled),
+.project-chip:hover { background: var(--raised); color: var(--text); border-color: var(--border); }
+.runtime-status small { color: var(--muted); white-space: nowrap; }
+.runtime-status .runtime-live { color: var(--success); }
+.phase-badge { color: var(--muted); border-color: var(--border); }
+.mode-switch { background: var(--control); }
+.mode-switch button.active { background: var(--panel); box-shadow: inset 0 0 0 1px var(--border); color: var(--text); }
+.commandbar .runtime-launch-button { background: var(--primary); color: #fff; box-shadow: inset 0 0 0 1px #ffffff26; }
+.commandbar .runtime-launch-button:disabled { background: var(--control); color: var(--muted); box-shadow: none; }
+.icon-command.active { color: var(--focus); background: var(--selected); }
+.device-compact, .sidecar-chip { color: var(--muted); }
+
+.left-pane.panel { background: var(--sidebar); }
+.right-pane.panel { background: var(--panel); }
+.center-pane-host, .center-pane { background: var(--canvas); }
+.center-pane.floating-workspace { background: var(--canvas); border-color: var(--border); }
+.pane-tabs, .document-tabs { background: var(--panel); }
+.left-pane > .pane-tabs { background: var(--sidebar); }
+.terminal-tabs { background: var(--chrome); }
+.pane-tabs button.active, .document-tabs button.active, .terminal-tabs button.active { color: var(--text); background: transparent; }
+.document-save, .document-tabs .git-diff-tab-close { color: var(--muted); }
+.document-save:hover:not(:disabled) { color: var(--text); }
+.document-tabs .workspace-dock-button { background: var(--selected); color: var(--focus); }
+.screen-row.active, .file-row.active, .tree-row.active, .tree-row.active.primary {
+  background: var(--selected);
+  color: var(--focus);
+  border-color: var(--border);
+  box-shadow: none;
+}
+.canvas-area { background: var(--canvas); }
+.canvas-meta { background: var(--panel); }
+.runtime-editor-shell, .preview-stage { background: var(--canvas); }
+.canvas-meta .canvas-source,
+.canvas-transform-tools button,
+.canvas-transform-tools kbd,
+.canvas-zoom button,
+.canvas-zoom output { color: var(--muted); }
+.canvas-transform-tools { background: var(--panel); }
+.canvas-transform-tools button.active,
+.canvas-transform-tools button:hover,
+.canvas-zoom button.active,
+.canvas-zoom button:hover { background: var(--selected); color: var(--focus); border-color: var(--border); }
+.canvas-transform-tools button.active kbd { color: var(--focus); }
+.device-stage { background: var(--panel); border-color: var(--border); box-shadow: 0 6px 16px #0004; }
+
+.terminal-panel { background: var(--chrome); }
+.terminal-output { color: var(--text); background: var(--panel); }
+.terminal-output.locked { color: var(--warning); }
+.terminal-channel-actions { background: var(--control); border-color: var(--border-soft); }
+.terminal-channel-action { background: var(--panel); color: var(--muted); border-color: var(--border); }
+
+.welcome-window { position: relative; }
+.welcome-main { background: none; overflow: auto; padding: 24px 0; }
+.welcome-hero { padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+.welcome-decoration { display: none; }
+.welcome-window-title, .recent-heading, .recent-heading small, .recent-project-open small { color: var(--muted); }
+.open-project-card { background: var(--panel); border-color: var(--border); color: var(--text); }
+.open-project-card:hover:not(:disabled), .recent-project-open:hover { background: var(--raised); border-color: var(--border); }
+.open-project-card small,
+.open-project-card kbd { color: var(--muted); }
+.open-project-card kbd { background: var(--control); border-color: var(--border); }
+.recent-project-open, .recent-project-remove { color: var(--text); }
+.welcome-title-actions .welcome-appearance-button { align-self: center; min-width: 44px; font-size: 12px; }
+.welcome-appearance.overlay-panel { top: 60px; z-index: 70; }
+
+.settings-panel.overlay-panel {
+  width: min(780px, calc(100vw - 36px));
+  max-height: min(80vh, calc(100vh - 114px));
+  gap: 10px;
+  padding: 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px #0004;
+  z-index: 100;
+}
+.settings-layout { min-height: 0; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px; }
+.settings-navigation { display: grid; align-content: start; gap: 4px; padding-right: 9px; border-right: 1px solid var(--border-soft); }
+.settings-navigation button { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; text-align: left; white-space: nowrap; }
+.settings-navigation button:hover { background: var(--raised); }
+.settings-navigation button[aria-pressed="true"] { color: var(--focus); background: var(--selected); border-color: var(--border); font-weight: 650; }
+.settings-grid { align-content: start; padding: 1px 2px 2px; overflow-x: hidden; scrollbar-gutter: stable; }
+.settings-section-title { margin: 0 0 1px; color: var(--text); font-size: 19px; line-height: 1.3; }
+.settings-panel :is(.desktop-system-card, .maker-accounts-card, .maker-version-settings), .welcome-appearance .appearance-card { background: var(--panel); border-color: var(--border-soft); }
+.settings-diagnostics { gap: 3px; }
+.appearance-card { min-inline-size: 0; margin: 0; }
+.appearance-card legend { padding: 0 5px; color: var(--text); font-weight: 650; font-size: 12px; }
+.appearance-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.appearance-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 3px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--control); }
+.appearance-options label { position: relative; cursor: pointer; }
+.appearance-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.appearance-options span { display: flex; min-height: 30px; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; border: 1px solid transparent; border-radius: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.appearance-options input:checked + span { background: var(--panel); color: var(--focus); border-color: var(--border); box-shadow: 0 1px 2px #16203922; font-weight: 650; }
+.appearance-options input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
+.appearance-options svg { flex: none; }
+
+@media (max-width: 720px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .settings-navigation { display: flex; flex-wrap: wrap; padding: 0 0 6px; border-right: 0; border-bottom: 1px solid var(--border-soft); }
+}

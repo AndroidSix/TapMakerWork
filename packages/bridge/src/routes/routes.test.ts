@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Jimp } from "jimp";
 import { describe, expect, it, vi } from "vitest";
 import { createLogRing } from "../feedback-pack.js";
 import { createAssetRoutes } from "./asset-routes.js";
@@ -25,7 +26,7 @@ describe("route table", () => {
 });
 
 describe("tools routes", () => {
-  const tools = createToolsRoutes({ projectRoot: () => undefined, broadcast: vi.fn() });
+  const { routes: tools } = createToolsRoutes({ projectRoot: () => undefined, broadcast: vi.fn() });
 
   it("reports no image compress job before one starts", async () => {
     const result = await callRoute(tools, "GET", "/api/tools/image-compress/job");
@@ -37,6 +38,54 @@ describe("tools routes", () => {
     const result = await callRoute(tools, "POST", "/api/tools/image-compress", { action: "run", target: "  " });
     expect(result.status).toBe(400);
     expect(result.json()).toEqual({ error: "target_required" });
+  });
+
+  it("shares the Agent job with Studio and confines it to the current project's assets", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tmw-agent-images-")));
+    let currentRoot = root;
+    const { routes, startAgentImageCompress, readAgentImageCompress } = createToolsRoutes({ projectRoot: () => currentRoot, broadcast: vi.fn() });
+    vi.stubEnv("HOME", root);
+    vi.stubEnv("USERPROFILE", root);
+    try {
+      const assets = path.join(root, "assets");
+      const scripts = path.join(root, "scripts");
+      fs.mkdirSync(assets);
+      fs.mkdirSync(scripts);
+      expect(() => startAgentImageCompress(root, "scripts")).toThrow("image_compress_assets_only");
+      expect(() => startAgentImageCompress(root, assets)).toThrow("invalid_relative_path");
+      if (process.platform !== "win32") {
+        fs.symlinkSync(scripts, path.join(assets, "link"));
+        expect(() => startAgentImageCompress(root, "assets/link")).toThrow("image_compress_assets_only");
+      }
+      const input = path.join(assets, "sample.png");
+      const original = await new Jimp({ width: 64, height: 64, color: 0x446688ff }).getBuffer("image/png", { deflateLevel: 0 });
+      fs.writeFileSync(input, original);
+      const { jobId } = startAgentImageCompress(root);
+      await vi.waitFor(() => expect(readAgentImageCompress(root, jobId)).toMatchObject({ state: "done", total: 1, compressed: 1, failed: 0 }));
+      expect(fs.statSync(input).size).toBeLessThan(original.length);
+      expect((await callRoute(routes, "GET", "/api/tools/image-compress/job")).json()).toMatchObject({ job: { state: "done", tinyEnabled: false } });
+      currentRoot = path.join(root, "another-project");
+      expect(() => readAgentImageCompress(root, jobId)).toThrow("project_changed");
+      expect((await callRoute(routes, "POST", "/api/tools/image-compress/revert", { index: 0 })).status).toBe(409);
+      currentRoot = root;
+      expect((await callRoute(routes, "POST", "/api/tools/image-compress/revert", { index: 0 })).status).toBe(200);
+      expect(fs.readFileSync(input)).toEqual(original);
+      expect(() => readAgentImageCompress(root, "wrong-id")).toThrow("image_compress_job_not_found");
+
+      const pending = path.join(assets, "pending.png");
+      const pendingBytes = await new Jimp({ width: 64, height: 64, color: 0x996688ff }).getBuffer("image/png", { deflateLevel: 0 });
+      fs.writeFileSync(pending, pendingBytes);
+      const second = startAgentImageCompress(root, "assets/pending.png");
+      currentRoot = path.join(root, "another-project");
+      await vi.waitFor(async () => {
+        expect((await callRoute(routes, "GET", "/api/tools/image-compress/job")).json()).toMatchObject({ job: { state: "cancelled", compressed: 0 } });
+      });
+      expect(fs.readFileSync(pending)).toEqual(pendingBytes);
+      expect(() => readAgentImageCompress(root, second.jobId)).toThrow("project_changed");
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { force: true, recursive: true });
+    }
   });
 
   it("rejects unknown radar actions", async () => {

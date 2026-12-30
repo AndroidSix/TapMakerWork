@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, session, shell, systemPreferences, WebContentsView, type NativeImage } from "electron";
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, session, shell, systemPreferences, WebContentsView, type NativeImage } from "electron";
+import { PREVIEW_IDLE_SECONDS, PreviewIdlePolicy, type IdlePreview } from "./preview-idle.js";
 import electronUpdater, { type UpdateInfo } from "electron-updater";
 import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -313,6 +314,7 @@ function updateSettingsFile(): string {
 
 interface DesktopSettings {
   hardwareAcceleration?: boolean | undefined;
+  idlePreviewStop?: boolean | undefined;
   eulaAcceptedVersion?: string | undefined;
   eulaAcceptedAt?: string | undefined;
   telemetryEnabled?: boolean | undefined;
@@ -742,9 +744,9 @@ function createWindow(): void {
   const window = new BrowserWindow({
     width: 1600,
     height: 1000,
-    minWidth: 1100,
+    minWidth: 980,
     minHeight: 720,
-    backgroundColor: "#0d1017",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#19191b" : "#f0f0f2",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
     webPreferences: {
@@ -1597,6 +1599,93 @@ ipcMain.on("tapmakerwork:accounts-report", (_event, value: unknown) => {
   if (app.isReady()) installApplicationMenu();
 });
 
+const idlePreviewPolicy = new PreviewIdlePolicy();
+let idlePreviewEnabled = readDesktopSettings().idlePreviewStop !== false;
+let idlePreviewCheckRunning = false;
+let idlePreviewGeneration = 0;
+let idlePreviewTimer: ReturnType<typeof setInterval> | undefined;
+const localBridge = "http://127.0.0.1:43121";
+
+function resetIdlePreview(): void {
+  idlePreviewGeneration++;
+  idlePreviewPolicy.reset();
+}
+
+function canCheckIdlePreview(): boolean {
+  return idlePreviewEnabled && !appQuitting && !BrowserWindow.getFocusedWindow() && powerMonitor.getSystemIdleTime() >= PREVIEW_IDLE_SECONDS;
+}
+
+async function foregroundProcessId(): Promise<number> {
+  if (process.platform === "win32") return windowsBridge().foregroundPid();
+  if (process.platform !== "darwin") return 0;
+  const { stdout } = await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e",
+    "ObjC.import('AppKit'); Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)"], { timeout: 2_000 });
+  return Number(stdout.trim()) || 0;
+}
+
+function previewIdleNotice(body: string): Promise<boolean> {
+  if (!Notification.isSupported()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const notice = new Notification({ title: "TapMakerWork 本地预览", body, silent: true });
+    const timer = setTimeout(() => finish(false), 3_000);
+    const finish = (shown: boolean) => {
+      clearTimeout(timer);
+      notice.removeAllListeners();
+      resolve(shown);
+    };
+    notice.once("show", () => finish(true));
+    notice.once("failed", () => finish(false));
+    notice.show();
+  });
+}
+
+async function checkIdlePreview(): Promise<void> {
+  if (idlePreviewCheckRunning) return;
+  if (!canCheckIdlePreview()) { resetIdlePreview(); return; }
+  idlePreviewCheckRunning = true;
+  const generation = idlePreviewGeneration;
+  try {
+    const res = await fetch(`${localBridge}/api/maker/preview/idle-sessions`, { signal: AbortSignal.timeout(3_000) });
+    if (!res.ok) { resetIdlePreview(); return; }
+    const { sessions } = await res.json() as { sessions: IdlePreview[] };
+    const foregroundPid = sessions.length ? await foregroundProcessId() : 0;
+    if (generation !== idlePreviewGeneration || !canCheckIdlePreview()) { resetIdlePreview(); return; }
+    const { warn, stop } = idlePreviewPolicy.decide(sessions, foregroundPid, Date.now());
+    for (const item of warn) {
+      if (generation !== idlePreviewGeneration || !canCheckIdlePreview()) { resetIdlePreview(); return; }
+      const shown = await previewIdleNotice(`「${path.basename(item.projectRoot)}」的本地预览将在 2 分钟后自动停止。操作键鼠即可保留。`);
+      if (generation !== idlePreviewGeneration || !canCheckIdlePreview()) { resetIdlePreview(); return; }
+      if (shown) idlePreviewPolicy.warningShown(item, Date.now());
+    }
+    for (const item of stop) {
+      const currentForeground = await foregroundProcessId();
+      if (generation !== idlePreviewGeneration || !canCheckIdlePreview()) { resetIdlePreview(); return; }
+      if (!currentForeground || currentForeground === item.runtimePid) { resetIdlePreview(); continue; }
+      const stopped = await fetch(`${localBridge}/api/maker/preview/stop`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ projectRoot: item.projectRoot, idleSession: item }),
+        signal: AbortSignal.timeout(65_000)
+      });
+      if (stopped.ok) void previewIdleNotice(`「${path.basename(item.projectRoot)}」的本地预览已停止。需要时可重新启动。`);
+    }
+  } catch {
+    // If idle or session verification fails, prefer leaving the preview alone.
+    resetIdlePreview();
+  } finally {
+    idlePreviewCheckRunning = false;
+  }
+}
+
+ipcMain.handle("tapmakerwork:preview-idle-get", () => idlePreviewEnabled);
+ipcMain.handle("tapmakerwork:preview-idle-set", (event, enabled: unknown) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || typeof enabled !== "boolean") return idlePreviewEnabled;
+  writeDesktopSettings({ idlePreviewStop: enabled });
+  idlePreviewEnabled = enabled;
+  resetIdlePreview();
+  return idlePreviewEnabled;
+});
+
 app.whenReady().then(async () => {
   desktopLog("app ready");
   installUpdaterEvents();
@@ -1616,9 +1705,15 @@ app.whenReady().then(async () => {
   }
   desktopLog("creating main window");
   createWindow();
+  if (app.isPackaged && (process.platform === "darwin" || process.platform === "win32")) {
+    idlePreviewTimer = setInterval(() => void checkIdlePreview(), 30_000);
+    powerMonitor.on("suspend", resetIdlePreview);
+    powerMonitor.on("resume", resetIdlePreview);
+  }
   ensureTelemetry().start();
   sendPermissionState();
   app.on("browser-window-focus", (_event, window) => {
+    resetIdlePreview();
     if (window === mainWindow) sendPermissionState();
   });
   if (app.isPackaged && updateConfigured) {
@@ -1653,6 +1748,8 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   appQuitting = true;
+  if (idlePreviewTimer) clearInterval(idlePreviewTimer);
+  resetIdlePreview();
   try {
     telemetry?.stop();
   } catch {

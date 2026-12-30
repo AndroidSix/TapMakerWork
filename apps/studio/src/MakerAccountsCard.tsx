@@ -243,7 +243,7 @@ export function MakerAccountsCard(props: {
         </button>
       )}
       {props.projectRoot && (
-        <>
+        <div className="maker-account-project-settings">
           <div className="maker-account-project">
             <span>本项目使用</span>
             <strong>{project?.resolved?.label || "正在确认"}</strong>
@@ -288,7 +288,7 @@ export function MakerAccountsCard(props: {
               </select>
             </label>
           )}
-        </>
+        </div>
       )}
       <ul className="maker-account-list">
         {(data?.accounts ?? []).map((account) => (
@@ -301,14 +301,16 @@ export function MakerAccountsCard(props: {
               </form>
             ) : (
               <>
-                <strong>{account.label}</strong>
-                <small>
-                  CLI {account.cliLoggedIn ?? account.loggedIn ? "已登录" : "未登录"}
-                  {" · "}网页 {webLogin[account.id] ? "已登录" : "未登录"}
-                  {account.global ? " · 全局" : ""}
-                  {project?.resolved?.accountId === account.id ? " · 本项目" : ""}
-                </small>
-                <span>
+                <div className="maker-account-identity">
+                  <strong>{account.label}</strong>
+                  <small>
+                    CLI {account.cliLoggedIn ?? account.loggedIn ? "已登录" : "未登录"}
+                    {" · "}网页 {webLogin[account.id] ? "已登录" : "未登录"}
+                    {account.global ? " · 全局" : ""}
+                    {project?.resolved?.accountId === account.id ? " · 本项目" : ""}
+                  </small>
+                </div>
+                <div className="maker-account-actions">
                   <button type="button" disabled={Boolean(busy)} onClick={() => {
                     props.notify(`正在用无痕窗口打开登录页，请登录「${account.label}」并创建 token`, "info");
                     void run("/api/maker/accounts/login", { accountId: account.id }, account.id, `账号「${account.label}」CLI 已登录`);
@@ -318,7 +320,7 @@ export function MakerAccountsCard(props: {
                   )}
                   <button type="button" disabled={Boolean(busy)} onClick={() => beginRename(account)}>改名</button>
                   {!account.builtin && <button type="button" disabled={Boolean(busy)} onClick={() => remove(account)}>删除</button>}
-                </span>
+                </div>
               </>
             )}
           </li>

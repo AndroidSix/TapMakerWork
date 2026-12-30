@@ -1,0 +1,278 @@
+/* Secondary surfaces follow the shell's color scheme without recoloring project content. */
+:root {
+  --secondary-accent-tint: color-mix(in srgb, var(--focus) 15%, var(--panel));
+  --secondary-success-tint: color-mix(in srgb, var(--success) 13%, var(--panel));
+  --secondary-warning-tint: color-mix(in srgb, var(--warning) 13%, var(--panel));
+  --secondary-danger-tint: color-mix(in srgb, var(--danger) 13%, var(--panel));
+  --secondary-shadow: light-dark(#25384a30, #0009);
+}
+
+/* Menus, tool panels and shared floating feedback. */
+.overlay-panel:where(:not(.settings-panel)), .account-switcher-menu, .tools-menu,
+.qr-menu, .node-context-menu, .safe-area-issue-list, .tip-bubble, .toast-item,
+.radar-chart-tooltip {
+  color: var(--text);
+  background-color: var(--panel);
+  border-color: var(--border);
+  box-shadow: 0 14px 40px var(--secondary-shadow);
+}
+.account-switcher-menu button[aria-checked="true"], .account-project-now, .maker-account-project,
+.node-context-heading > span {
+  color: var(--focus);
+  background-color: var(--secondary-accent-tint);
+}
+.account-switcher-menu button[aria-checked="true"] { box-shadow: inset 2px 0 var(--focus); }
+.account-switcher-menu button[aria-checked="true"]:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--focus) 21%, var(--panel));
+}
+.account-project-now strong, .maker-account-project strong,
+.node-context-menu button, .safe-area-issue-list strong { color: var(--text); }
+.account-project-now :is(span, small), .maker-account-project :is(span, small),
+.node-context-section, .node-context-menu button kbd, .qr-menu-url { color: var(--muted); }
+.node-context-heading { border-bottom-color: var(--border-soft); }
+.node-context-divider { background-color: var(--border-soft); }
+.node-context-menu button:focus-visible { outline-color: var(--focus); }
+.node-context-menu button:hover:not(:disabled) { background-color: var(--raised); border-color: var(--border); }
+.node-context-menu button.danger { color: var(--danger); }
+.node-context-menu button.danger:hover:not(:disabled) {
+  background-color: var(--secondary-danger-tint);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+.safe-area-issue-list button { background-color: var(--raised); }
+.safe-area-issue-list button:hover { background-color: var(--secondary-accent-tint); }
+.toast-success { border-color: var(--success); }
+.toast-warn { color: var(--warning); border-color: var(--warning); }
+.toast-error { color: var(--danger); border-color: var(--danger); }
+.toast-item.toast-busy { animation-name: toast-in, secondary-toast-pulse; }
+@keyframes secondary-toast-pulse {
+  0%, 100% { box-shadow: 0 14px 40px var(--secondary-shadow); }
+  50% { box-shadow: 0 14px 40px var(--secondary-shadow), 0 0 0 1px var(--focus); }
+}
+.tool-entry-dot { background-color: var(--danger); box-shadow: 0 0 0 2px var(--panel); }
+
+/* Workbench cards, project lists and property form details. */
+.project-cockpit { background: var(--canvas); }
+.objective-card, .workflow-summary, .cockpit-card, .readiness-score { background-color: var(--panel); }
+.cockpit-hero h1, .readiness-score strong { color: var(--text); }
+.readiness-score { box-shadow: inset 0 0 0 5px var(--bg); }
+.readiness-score.status-pass {
+  box-shadow: inset 0 0 0 5px var(--bg), 0 0 24px color-mix(in srgb, var(--success) 16%, transparent);
+}
+.next-action-card { background: var(--panel); }
+.eyebrow, .section-kicker, .evidence-row > svg, .workflow-tool-grid button svg { color: var(--focus); }
+.stage-card, .asset-metrics span, .evidence-row { background-color: var(--bg); }
+.stage-index { color: color-mix(in srgb, var(--text) 13%, transparent); }
+.workflow-check, .workflow-tools-body section { background-color: var(--raised); }
+.objective-card button:hover:not(:disabled), .workflow-check button:hover:not(:disabled),
+.workflow-tool-grid button:hover:not(:disabled), .inspector-node-ops button:hover:not(:disabled) {
+  background-color: var(--secondary-accent-tint);
+  border-color: var(--border);
+}
+.primary-action { color: #fff; }
+.workflow-build-tool, .workflow-build-tool:hover:not(:disabled) {
+  color: var(--text);
+  background-color: var(--secondary-accent-tint);
+  border-color: var(--border);
+}
+.workflow-build-tool:hover:not(:disabled) { border-color: var(--focus); }
+.workflow-build-tool small { color: var(--muted); }
+.open-project-icon, .selection-icon, .inspector-section-title > span, .inspector-code-button,
+.property-asset-adopt, .asset-row .asset-external {
+  color: var(--focus);
+  background-color: var(--secondary-accent-tint);
+}
+.inspector-code-button, .property-asset-adopt { border-color: var(--border); }
+.inspector-code-button:hover, .property-asset-adopt:hover { background-color: var(--raised); border-color: var(--focus); }
+.source-link { color: var(--focus); }
+.property-group h3, .property-color-summary code, .property-color-native > span,
+.property-color-channel > span, .inspector-node-ops h3, .binding-card > div,
+.inspector-empty strong { color: var(--text); }
+.property-color-editor, .inspector-node-ops { background-color: var(--panel); }
+.property-color-editor { box-shadow: 0 6px 18px var(--secondary-shadow); }
+.property-color-summary:focus-visible, .inspector-node-ops button:focus-visible { outline-color: var(--focus); }
+.property-color-channel input[type="range"] { accent-color: var(--focus); }
+.binding-card code { color: var(--warning); background-color: var(--bg); }
+.tree-row.drop-inside { background-color: var(--secondary-accent-tint); }
+
+/* Settings cards, compression, feedback, health checks and Runtime management. */
+.desktop-system-card:where(:not(.appearance-card)), .maker-version-settings, .maker-accounts-card, .guide-list article,
+.roadmap-section, .tips-card, .image-compress-card, .image-compress-optional,
+.radar-chart-card, .radar-bars, .radar-insight section, .radar-quadrant-guide,
+.radar-daily-cards article, .maker-console-toolbar { background-color: var(--raised); }
+.desktop-permission-rows > div, .settings-switch-row, .ide-package-meta > div,
+.maker-account-list li, .maker-channel-card, .node-version-card, .image-compress-message,
+.image-compress-files li, .runtime-session-meta div, .asset-checkup-stats div,
+.asset-checkup-list li, .maker-console-hint, .maker-console-frame,
+.radar-table-wrap, .radar-quadrant-card, .radar-icon, .radar-icon-fallback { background-color: var(--bg); }
+.node-version-card dl > div, .node-upgrade-command code, .maker-console-account select,
+.maker-console-sites button, .maker-account-editor input, .tips-copy-text,
+.radar-tabs button, .radar-subtabs button, .radar-search,
+.radar-daily-range input[type="date"], .image-compress-progress, .binding-meter,
+.radar-bar-track, .radar-vbar-track { background-color: var(--control); }
+.maker-console-account > span, .image-compress-files li small, .asset-checkup-list small,
+.newbie-step-meta small, .radar-quadrant-card p, .radar-vbar-col span { color: var(--muted); }
+.node-version-title strong, .node-version-card dd, .node-upgrade-command code,
+.ide-package-meta dd, .maker-channel-card dd, .maker-console-hint strong, .tips-copy-text,
+.image-compress-files li strong, .image-compress-compare header strong,
+.runtime-session-meta dd, .asset-checkup-stats strong, .asset-checkup-list span,
+.radar-tabs button, .radar-subtabs button, .radar-search input, .radar-daily-range input[type="date"],
+.radar-quadrant-card em, .radar-vbar-col strong, .radar-bar-label { color: var(--text); }
+.desktop-card-heading > span.neutral, .node-version-title > span.device { color: var(--muted); background-color: var(--control); }
+.settings-switch-row:hover, .maker-console-account select { border-color: var(--border); }
+.settings-switch-row svg, .maker-accounts-card code, .maker-auto-option strong,
+.maker-channel-title > span, .tips-preview-toggle, .image-compress-current,
+.image-compress-file-open:hover strong, .radar-link, .radar-mid { color: var(--focus); }
+.settings-switch-row input:not(:checked) { background-color: var(--muted); border-color: var(--muted); }
+.settings-switch-row input:not(:checked)::after { background-color: var(--panel); }
+.maker-console-account select:focus { outline-color: var(--focus); border-color: var(--focus); }
+.settings-grid .maker-auto-option.active { background-color: var(--secondary-accent-tint); border-color: var(--focus); box-shadow: inset 3px 0 var(--focus); }
+.maker-channel-card.active { border-color: var(--focus); box-shadow: inset 3px 0 var(--focus); }
+.repository-links button, .image-compress-state, .runtime-session-current,
+.image-compress-files li.is-active { background-color: var(--secondary-accent-tint); }
+.repository-links button { color: var(--focus); border-color: var(--border); }
+.repository-links button:hover { background-color: var(--raised); border-color: var(--focus); }
+.image-compress-state { color: var(--focus); }
+.image-compress-files li.is-skipped, .image-compress-optional, .image-compress-compare { border-color: var(--border); }
+.image-compress-files li.is-failed { border-left-color: var(--danger); }
+.image-compress-compare { background-color: var(--panel); }
+.image-compress-compare img {
+  background-image: repeating-conic-gradient(light-dark(#e3e9f1, #1b2433) 0 25%, light-dark(#f8faff, #121a26) 0 50%);
+}
+.runtime-session-current { color: var(--focus); }
+.runtime-session-dot { background-color: var(--muted); }
+.runtime-session.is-unknown .runtime-session-dot { background-color: var(--warning); }
+.runtime-session.is-stale .runtime-session-dot { background-color: var(--danger); }
+.update-progress { background-color: var(--control); }
+.update-progress i {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--focus) 43%, var(--panel)), color-mix(in srgb, var(--focus) 26%, var(--panel)));
+}
+.update-progress span { color: var(--text); }
+.radar-table :is(th, td) { border-bottom-color: var(--border-soft); }
+.radar-table th { background-color: var(--raised); }
+.radar-search:focus-within { border-color: var(--focus); }
+.radar-link:hover { color: var(--focus); }
+.radar-quadrant-card, .radar-quadrant-card.radar-mid { border-color: var(--border); }
+.radar-quadrant-card.radar-mid { background-color: var(--secondary-accent-tint); }
+.radar-donut-svg > circle:first-child { stroke: var(--control); }
+.radar-donut-center-value { fill: var(--text); }
+.radar-donut-center-label { fill: var(--muted); }
+
+/* Dialog surfaces and primary actions. Media (QR codes and screenshots) stays untouched. */
+.permission-backdrop, .legal-backdrop, .runtime-error-backdrop,
+.project-reject-backdrop, .sponsor-backdrop, .roadmap-backdrop {
+  background-color: light-dark(#28364b66, #050810b8);
+}
+.account-dialog, .permission-guide, .legal-dialog, .runtime-error-dialog,
+.project-reject-dialog, .sponsor-dialog, .roadmap-dialog {
+  background-color: var(--panel);
+  border-color: var(--border);
+  box-shadow: 0 24px 80px var(--secondary-shadow);
+}
+.permission-guide-head > svg, .permission-step, .legal-dialog > header span,
+.update-prompt-dialog > header span, .permission-list small { color: var(--focus); }
+.update-notes .update-note-link {
+  color: var(--focus);
+  background-color: transparent;
+  border-bottom-color: color-mix(in srgb, var(--focus) 45%, transparent);
+}
+.update-notes .update-note-link:hover { border-bottom-color: currentColor; text-decoration: underline; }
+.settings-grid .update-doc-link { color: var(--text); background-color: var(--control); }
+.update-doc-link:hover { border-color: var(--focus); }
+.permission-list article, .newbie-figure, .newbie-figure img { background-color: var(--bg); }
+.permission-status-icon { color: var(--focus); background-color: var(--secondary-accent-tint); }
+.legal-document section { border-bottom-color: var(--border-soft); }
+.legal-document h3, .legal-document strong, .sponsor-codes figcaption { color: var(--text); }
+.legal-document p { color: var(--muted); }
+.project-reject-dialog code { color: var(--text); background-color: var(--control); }
+.sponsor-dialog > header span { color: light-dark(#a03360, #ff9cb2); }
+.roadmap-dialog > header span, .roadmap-section h3 { color: light-dark(#6340aa, #d7c8ff); }
+.overlay-row button, .settings-grid > div > button, .settings-grid .desktop-permission-rows button,
+.settings-grid .node-upgrade-command button, .settings-grid .maker-required-upgrade,
+.settings-grid .desktop-card-actions button.primary, .settings-grid .maker-channel-actions button.primary,
+.settings-grid .node-version-card > button, .maker-accounts-card button.primary,
+.maker-accounts-card .maker-account-editor button.primary,
+.image-compress-panel :is(.desktop-card-actions, .desktop-card-heading) button.primary,
+.legal-dialog button.primary, .runtime-error-dialog button.primary, .project-reject-dialog button.primary,
+.permission-guide-actions button.primary, .roadmap-dialog > footer button.primary,
+.sponsor-dialog > footer button.primary, .radar-actions button.primary, .tips-copy.primary {
+  color: #fff;
+}
+.sponsor-dialog > footer button.primary, .radar-actions button.primary, .tips-copy.primary {
+  background-color: #28598d;
+  border-color: #3976b3;
+}
+.radar-actions button:not(.primary), .tips-card-links button:not(.primary) {
+  background-color: var(--control);
+  border-color: var(--border);
+}
+
+/* Git sidebar and diff chrome; Monaco owns the actual editor colors. */
+.git-panel, .git-diff-document-tab, .git-graph-line i { background-color: var(--panel); }
+.git-sync-status, .git-diff-view, .git-diff-editor .editor-loading { background-color: var(--bg); }
+.git-change-group > header, .git-graph > header, .git-diff-toolbar { background-color: var(--raised); }
+.git-change-group > header, .git-graph > header { border-block-color: var(--border-soft); }
+.git-change-group > header span, .git-graph > header span,
+.git-diff-meta > span, .git-diff-meta button { background-color: var(--control); }
+.git-diff-meta button { color: var(--text); border-color: var(--border); }
+.git-file-row:hover, .git-file-row:focus-within, .git-graph article:hover,
+.git-file-row:hover .git-file-action, .git-file-row:focus-within .git-file-action,
+.git-diff-meta button:hover:not(:disabled) { background-color: var(--raised); }
+.git-file-row.active { background-color: var(--secondary-accent-tint); box-shadow: inset 2px 0 var(--focus); }
+.git-file-row.conflicted { box-shadow: inset 2px 0 var(--danger); }
+.git-panel-head strong, .git-change-group > header, .git-graph > header,
+.git-file-open, .git-file-list strong, .git-file-action, .git-graph article > div strong,
+.git-diff-toolbar strong, .git-diff-message strong { color: var(--text); }
+.git-panel-head > div:first-child > span, .git-file-list small, .git-graph article > div small,
+.git-change-group > header span, .git-graph > header span, .git-diff-meta > span,
+.git-diff-toolbar small, .git-diff-message, .document-tabs .git-diff-tab-close { color: var(--muted); }
+.git-sync-status small, .git-file-open > svg, .git-graph article > div code, .git-graph article em,
+.git-diff-toolbar > div:first-child > svg, .git-diff-message svg { color: var(--focus); }
+.git-graph article em { background-color: var(--secondary-accent-tint); border-color: var(--border); }
+.git-graph-line i { border-color: var(--focus); }
+.git-graph-line b { background-color: var(--focus); }
+.git-commit-box button { color: #fff; background-color: #28598d; border-color: #3976b3; }
+.git-conflict-plan textarea { color: var(--text); background-color: var(--control); border-color: var(--border); }
+
+/* Semantic states stay distinguishable on both palettes. */
+.desktop-card-heading > span.ready, .node-version-title > span.managed, .image-compress-state.is-done,
+.runtime-session-state, .permission-list article.granted .permission-status-icon,
+.permission-guide-actions button.confirmed, .git-diff-meta em, .asset-row .asset-bound,
+.radar-quadrant-card.radar-good {
+  color: var(--success);
+  background-color: var(--secondary-success-tint);
+}
+.permission-list article.granted, .permission-guide-actions button.confirmed, .radar-quadrant-card.radar-good {
+  border-color: color-mix(in srgb, var(--success) 42%, var(--border));
+}
+.desktop-card-heading > span.attention, .tips-badge, .image-compress-state.is-cancelled,
+.runtime-session-state.is-unknown, .permission-warning, .project-reject-icon,
+.git-conflict-plan, .git-diff-document-tab code, .qr-image-error, .asset-row .asset-unbound {
+  color: var(--warning);
+  background-color: var(--secondary-warning-tint);
+}
+.permission-warning, .tips-badge, .qr-image-error, .git-conflict-plan, .asset-checkup-stats .is-warn {
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--border));
+}
+.node-update-hint, .image-compress-optional-note, .asset-checkup-stats .is-warn strong,
+.radar-message, .git-file-list code, .git-conflict-plan strong, .qr-image-error strong { color: var(--warning); }
+.permission-warning span, .git-conflict-plan p, .qr-image-error span { color: var(--text); }
+.image-compress-state.is-failed, .runtime-session-state.is-stale, .feedback-pack-flag,
+.legal-dialog button.danger, .image-compress-panel :is(.desktop-card-actions, .desktop-card-heading) button.danger,
+.recent-project-remove:hover, .welcome-error, .document-tabs .git-diff-tab-close:hover,
+.runtime-error-dialog > header > span, .runtime-error-dialog pre, .git-diff-meta em.deleted,
+.newbie-callout, .coach-mark-label, .radar-quadrant-card.radar-bad,
+.inspector-node-ops .inspector-delete, .inspector-node-ops .inspector-delete:hover:not(:disabled) {
+  color: var(--danger);
+  background-color: var(--secondary-danger-tint);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+.runtime-error-dialog { border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); }
+.runtime-error-dialog > header {
+  background-color: var(--secondary-danger-tint);
+  border-bottom-color: var(--border-soft);
+}
+.runtime-error-dialog header p { color: var(--text); }
+.desktop-card-error, .image-compress-files li.is-failed span,
+.git-diff-meta code.deleted, .git-diff-message.error svg, .git-diff-message.error strong,
+.radar-bad { color: var(--danger); }
+.git-diff-meta code.added, .radar-good { color: var(--success); }

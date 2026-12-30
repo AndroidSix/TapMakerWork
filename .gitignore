@@ -7,6 +7,7 @@ dist/
 coverage/
 work/
 outputs/installers/
+/outputs/h5-experiment/
 packages/bridge/dist-app/
 packages/bridge/native/runtime-index/target/
 

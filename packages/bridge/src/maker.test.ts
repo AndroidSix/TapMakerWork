@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import * as childProcess from "node:child_process";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkNodeRuntimeUpdates,
   checkMakerRuntimeUpdates,
@@ -10,11 +13,17 @@ import {
   listInstalledNodeRuntimes,
   listInstalledMakerRuntimes,
   readMakerRuntimePreference,
+  installMakerRuntimeVersion,
+  makerAutoUpdateTarget,
+  makerCliMutationInProgress,
+  runMakerBuild,
   resolveNpxExecutable,
   resolveSystemNodeRuntime,
   selectMakerRuntime,
   writeMakerRuntimePreference
 } from "./maker.js";
+
+vi.mock("node:child_process", { spy: true });
 
 const temporaryDirectories: string[] = [];
 
@@ -25,6 +34,7 @@ function temporaryDirectory(): string {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const directory of temporaryDirectories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -43,6 +53,7 @@ describe("Maker runtime selection", () => {
     expect(compareMakerVersions("0.0.34-beta.7", "0.0.34-beta.4")).toBeGreaterThan(0);
     expect(compareMakerVersions("0.0.34", "0.0.34-beta.7")).toBeGreaterThan(0);
     expect(compareMakerVersions("0.0.35-beta.1", "0.0.34")).toBeGreaterThan(0);
+    expect(compareMakerVersions("1.0.1", "0.0.49")).toBeGreaterThan(0);
   });
 
   it("uses the newest installed device version and supports stable/beta channels", () => {
@@ -207,6 +218,82 @@ describe("Maker runtime selection", () => {
     expect(retired.retired).toBe(false);
     expect(retired.reason).toContain("pids_not_safe");
     expect(fs.existsSync(path.join(previewDir, "session.json"))).toBe(true);
+  });
+});
+
+describe("automatic Maker updates", () => {
+  it("follows the published stable tag across major versions without changing channels", async () => {
+    const catalog = await checkMakerRuntimeUpdates(async (url) => {
+      expect(url).toBe("https://registry.npmjs.org/@taptap%2fmaker");
+      return Response.json({
+        versions: { "0.0.49": {}, "1.0.3": {}, "1.0.4": {}, "1.1.0-beta.1": {} },
+        "dist-tags": { latest: "1.0.3", beta: "1.1.0-beta.1" }
+      });
+    });
+    expect(makerAutoUpdateTarget({ mode: "stable" }, "0.0.49", catalog.publishedStable)).toBe("1.0.3");
+    expect(makerAutoUpdateTarget({ mode: "device" }, "0.0.49", catalog.publishedStable)).toBe("1.0.3");
+    expect(makerAutoUpdateTarget({ mode: "device" }, "1.0.3", catalog.publishedStable)).toBeUndefined();
+    expect(makerAutoUpdateTarget({ mode: "stable" }, "1.0.4", catalog.publishedStable)).toBeUndefined();
+    expect(makerAutoUpdateTarget({ mode: "stable", autoUpdate: false }, "0.0.49", catalog.publishedStable)).toBeUndefined();
+    expect(makerAutoUpdateTarget({ mode: "version", version: "0.0.49" }, "0.0.49", catalog.publishedStable)).toBeUndefined();
+    expect(makerAutoUpdateTarget({ mode: "beta" }, "0.0.49", catalog.publishedStable)).toBeUndefined();
+    expect(makerAutoUpdateTarget({ mode: "device" }, "1.0.0-beta.2", catalog.publishedStable)).toBeUndefined();
+    expect(makerAutoUpdateTarget({ mode: "stable" }, undefined, catalog.publishedStable)).toBeUndefined();
+  });
+
+  it("does not guess a stable release when latest is missing, beta, absent from the catalog or unavailable", async () => {
+    for (const latest of [undefined, "1.0.1", "2.0.0-beta.1"]) {
+      const catalog = await checkMakerRuntimeUpdates(async () => Response.json({ versions: { "0.0.49": {} }, "dist-tags": { latest } }));
+      expect(catalog.publishedStable).toBeUndefined();
+    }
+    await expect(checkMakerRuntimeUpdates(async () => new Response(null, { status: 404 }))).rejects.toThrow("maker_registry_404");
+  });
+
+  it("persists opting out across preference changes", () => {
+    const file = path.join(temporaryDirectory(), "maker-runtime.json");
+    writeMakerRuntimePreference({ mode: "stable", autoUpdate: false }, file);
+    writeMakerRuntimePreference({ ...readMakerRuntimePreference(file), mode: "device" }, file);
+    expect(readMakerRuntimePreference(file)).toEqual({ mode: "device", autoUpdate: false });
+  });
+
+  it.each([true, false])("publishes only a successfully verified staged runtime (success=%s)", async (ok) => {
+    const home = temporaryDirectory();
+    const root = path.join(home, ".taptap-maker", "mcp-runtime");
+    const oldDist = path.join(root, "0.0.49", "dist");
+    fs.mkdirSync(oldDist, { recursive: true });
+    fs.writeFileSync(path.join(oldDist, "maker.js"), "previous runtime");
+    vi.spyOn(os, "homedir").mockReturnValue(home);
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+    const spawn = vi.mocked(childProcess.spawn).mockReturnValue(child as unknown as ReturnType<typeof childProcess.spawn>);
+    const pending = installMakerRuntimeVersion("1.0.3", 3_000, { runtimeOnly: true });
+    const [,, launch] = spawn.mock.calls[0]!;
+    expect(spawn.mock.calls[0]?.[1]).toEqual(expect.arrayContaining([
+      "--registry=https://registry.npmjs.org", "@taptap/maker@1.0.3", "mcp", "verify"
+    ]));
+    const staged = path.join((launch as childProcess.SpawnOptions).env?.TAPTAP_MAKER_HOME ?? "", "mcp-runtime", "1.0.3", "dist");
+    fs.mkdirSync(staged, { recursive: true });
+    fs.writeFileSync(path.join(staged, "maker.js"), "new runtime");
+    expect(listInstalledMakerRuntimes(root).map((item) => item.version)).toEqual(["0.0.49"]);
+    await expect(runMakerBuild({ node: "unused", entry: "unused", version: "0.0.49" }, home)).rejects.toThrow("正在自动更新");
+    child.stdout.write(JSON.stringify({ ok, error: ok ? undefined : "npm version not found" }));
+    child.emit("close", 0);
+    if (ok) await expect(pending).resolves.toMatchObject({ ok: true });
+    else await expect(pending).rejects.toThrow("npm version not found");
+    expect(fs.readdirSync(root).sort()).toEqual(ok ? ["0.0.49", "1.0.3"] : ["0.0.49"]);
+    expect(fs.readFileSync(path.join(oldDist, "maker.js"), "utf8")).toBe("previous runtime");
+  });
+
+  it("does not start installation while a Maker build subprocess is running", async () => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+    const spawn = vi.mocked(childProcess.spawn).mockReturnValue(child as unknown as ReturnType<typeof childProcess.spawn>);
+    const build = runMakerBuild({ node: "unused", entry: "unused", version: "0.0.49" }, temporaryDirectory());
+    expect(makerCliMutationInProgress()).toBe(true);
+    await expect(installMakerRuntimeVersion("1.0.3", 3_000, { runtimeOnly: true })).rejects.toThrow("maker_cli_busy");
+    expect(spawn).toHaveBeenCalledTimes(1);
+    child.stdout.write('{"ok":true}');
+    child.emit("close", 0);
+    await build;
+    expect(makerCliMutationInProgress()).toBe(false);
   });
 });
 

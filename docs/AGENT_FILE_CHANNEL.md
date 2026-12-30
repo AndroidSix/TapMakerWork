@@ -56,6 +56,7 @@ Base：`http://127.0.0.1:43121/api/agent`
 | `capture_frame` | 请求立刻截 Runtime 画面到 preview.png |
 | `project_search` / `read_project_file` / `convert_lua_ui` | 搜代码 / 读文件 / 转换 UI |
 | `workflow_set_objective` / `git_status` | 交付目标 / git |
+| `image_compress_run` / `image_compress_status` | 启动当前项目素材的本地压缩 / 按任务 ID 查询统计 |
 | `publish_now` | 立刻刷新 ai 目录 |
 
 示例：
@@ -75,6 +76,24 @@ curl -s -X POST http://127.0.0.1:43121/api/agent/command \
   -H 'content-type: application/json' \
   -d '{"id":"1","action":"sync_runtime"}'
 ```
+
+## AI 调用本地图片压缩
+
+只有用户授权修改素材时才启动。`image_compress_run` 原地压缩当前项目 `assets/` 下的图片，保留原图备份，复用 IDE「工具 → 图片压缩」的任务和还原功能。默认递归扫描 `assets`，也可传项目相对的子目录或图片路径。AI 调用始终走本地引擎，不上传图片，也不修改 TinyPNG 设置。不重复开启正在运行的任务；启动下一任务会替换前一任务的还原列表。
+
+把命令写入文件通道，或发送至 `/api/agent/command`。HTTP 调用这两个 action 时必须附带从 `/api/agent/status` 读取的 `project.root`（字段名 `projectRoot`）。
+
+```json
+{"id":"compress-1","action":"image_compress_run","path":"assets/image"}
+```
+
+收到 `result.jobId` 后，隔 1–2 秒用新命令 ID 查询：
+
+```json
+{"id":"compress-check-1","action":"image_compress_status","jobId":"上一步返回的 ID"}
+```
+
+以 `state` 和 `failed` 判断结果：收到执行回执不代表已压缩完成；`state` 为 `done` 时也要看 `failed`。返回值包含已处理、已压缩、跳过、缓存命中、失败数和节省字节数。不自动构建、提交或推送。
 
 ## 画面截图
 

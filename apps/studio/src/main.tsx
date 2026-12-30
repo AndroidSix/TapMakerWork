@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import type { DesktopHardwareAccelerationState, DesktopLegalState, DesktopPermissionState, DesktopTelemetryState, DesktopUpdateState } from "./desktop-api";
 import type { CaptureRuntime } from "./app/runtime-frame";
+import { readAppearance } from "./app/appearance";
 import "./styles.css";
+import "./appearance.css";
+import "./appearance-panels.css";
 
 declare global {
   interface Window {
@@ -59,6 +62,10 @@ declare global {
         onState: (listener: (state: DesktopUpdateState) => void) => () => void;
         onPrompt: (listener: (state: DesktopUpdateState) => void) => () => void;
       };
+      previewIdle?: {
+        get: () => Promise<boolean>;
+        set: (enabled: boolean) => Promise<boolean>;
+      };
       hardwareAcceleration?: {
         get: () => Promise<DesktopHardwareAccelerationState>;
         set: (enabled: boolean) => Promise<DesktopHardwareAccelerationState>;
@@ -104,13 +111,12 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { error?: Err
         <div style={{
           minHeight: "100vh",
           padding: 32,
-          background: "#0d1017",
-          color: "#e8edf5",
-          fontFamily: "Inter, sans-serif"
+          background: "var(--bg)",
+          color: "var(--text)"
         }}>
           <h1 style={{ fontSize: 20, marginBottom: 12 }}>TapMakerWork 界面加载失败</h1>
-          <p style={{ color: "#ffb5ae" }}>{String(this.state.error.message || this.state.error)}</p>
-          <p style={{ color: "#8d98aa", marginTop: 16 }}>请关闭后重新打开 IDE。若持续出现，请反馈该错误信息。</p>
+          <p style={{ color: "var(--danger)" }}>{String(this.state.error.message || this.state.error)}</p>
+          <p style={{ color: "var(--muted)", marginTop: 16 }}>请关闭后重新打开 IDE。若持续出现，请反馈该错误信息。</p>
         </div>
       );
     }
@@ -118,6 +124,7 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { error?: Err
   }
 }
 
+document.documentElement.dataset.appearance = readAppearance();
 const desktopPlatform = window.tapMakerWork?.platform || new URLSearchParams(window.location.search).get("desktop");
 if (desktopPlatform) {
   document.documentElement.classList.add("desktop-shell", `desktop-${desktopPlatform}`);

@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { Copy, Cpu, ExternalLink, LifeBuoy, Map, ScrollText, Users } from "lucide-react";
+import { AppearanceSettings } from "./appearance-settings";
+import type { Appearance } from "./appearance";
 import { MakerAccountsCard } from "../MakerAccountsCard";
 import type { DesktopHardwareAccelerationState, DesktopLegalState, DesktopPermissionState, DesktopTelemetryState, DesktopUpdateState } from "../desktop-api";
 import { DesktopPermissionsCard, DesktopTelemetryCard, DesktopUpdateCard, MakerVersionSettings } from "./settings-cards";
 import { OFFICIAL_SITE_URL } from "./constants";
+import { PreviewIdleSettings } from "./preview-idle-settings";
 import type {
   CommunityInfo,
   DesktopUpdateAction,
@@ -23,6 +27,8 @@ function systemText(systemInfo: Record<string, unknown> | undefined, key: string
 
 /** 设置 / 系统面板：连接与能力速览 + 桌面端各项开关。所有状态由 App 与 useDesktopSystem 持有。 */
 export function SettingsPanel({
+  appearance,
+  onAppearanceChange,
   apiBase,
   systemInfo,
   health,
@@ -61,12 +67,15 @@ export function SettingsPanel({
   nodeVersions,
   makerVersionBusy,
   onCheckMakerVersions,
+  onMakerAutoUpdate,
   onSelectMakerVersion,
   onInstallRequiredMakerMcp,
   onInstallMakerChannel,
   onSyncNode,
   onUpgradeNode
 }: {
+  appearance: Appearance;
+  onAppearanceChange: (value: Appearance) => void;
   apiBase: string;
   systemInfo: Record<string, unknown> | undefined;
   health: Health | undefined;
@@ -105,12 +114,14 @@ export function SettingsPanel({
   nodeVersions: NodeVersionState | undefined;
   makerVersionBusy: MakerVersionBusy;
   onCheckMakerVersions: () => Promise<void>;
+  onMakerAutoUpdate: (enabled: boolean) => Promise<void>;
   onSelectMakerVersion: (mode: MakerRuntimeMode, version?: string) => Promise<void>;
   onInstallRequiredMakerMcp: () => Promise<void>;
   onInstallMakerChannel: (channel: "stable" | "beta") => Promise<void>;
   onSyncNode: () => Promise<void>;
   onUpgradeNode: () => Promise<void>;
 }) {
+  const [section, setSection] = useState<"system" | "accounts" | "tools">("system");
   const reportedProtocol = systemInfo?.protocolVersion;
   const protocolVersion = typeof reportedProtocol === "number" ? reportedProtocol : health ? 1 : "—";
   const nodeVersion = systemText(systemInfo, "node") ?? "—";
@@ -119,22 +130,18 @@ export function SettingsPanel({
 
   return (
     <section className="overlay-panel panel settings-panel" aria-label="设置">
-      <div className="overlay-heading"><strong>设置 / 系统</strong><button onClick={onClose}>关闭</button></div>
-      <div className="settings-grid">
-        <div>
-          <h3>连接</h3>
-          <p>Bridge：{apiBase}</p>
-          <p>协议：{String(protocolVersion)}</p>
-          <p>Node：{nodeVersion}</p>
-          <p>平台：{platform}</p>
-        </div>
-        <div>
-          <h3>Maker</h3>
-          <p>版本：{health?.makerVersion || "未发现"}</p>
-          <p>项目：{projectRoot}</p>
-          <p>当前 UI：{activeEntry}</p>
-        </div>
-
+      <div className="overlay-heading"><strong>设置</strong><button onClick={onClose}>关闭</button></div>
+      <div className="settings-layout">
+        <nav className="settings-navigation" aria-label="设置分类">
+          <button type="button" aria-pressed={section === "system"} onClick={() => setSection("system")}><Cpu size={15} aria-hidden="true" />系统</button>
+          <button type="button" aria-pressed={section === "accounts"} onClick={() => setSection("accounts")}><Users size={15} aria-hidden="true" />Maker 账号</button>
+          <button type="button" aria-pressed={section === "tools"} onClick={() => setSection("tools")}><ScrollText size={15} aria-hidden="true" />Maker 版本</button>
+        </nav>
+        <div className="settings-grid" key={section}>
+        {section === "system" && <>
+        <h2 className="settings-section-title">系统</h2>
+        <AppearanceSettings value={appearance} onChange={onAppearanceChange} />
+        <PreviewIdleSettings />
         {window.tapMakerWork?.hardwareAcceleration && hardware && (
           <section className="desktop-system-card" aria-labelledby="hardware-acceleration-heading">
             <div className="desktop-card-heading">
@@ -200,17 +207,31 @@ export function SettingsPanel({
           </div>
         </section>
 
+        <section className="desktop-system-card settings-diagnostics">
+          <h3>连接与当前项目</h3>
+          <p>Bridge：{apiBase} · 协议 {String(protocolVersion)}</p>
+          <p>Node：{nodeVersion} · 平台：{platform}</p>
+          <p>项目：{projectRoot}</p>
+          <p>当前 UI：{activeEntry}</p>
+        </section>
+        </>}
+        {section === "accounts" && <>
+        <h2 className="settings-section-title">Maker 账号</h2>
         <MakerAccountsCard
           open
           {...(makerAccountsProjectRoot ? { projectRoot: makerAccountsProjectRoot } : {})}
           notify={notify}
           onOpenConsole={onOpenMakerConsole}
         />
+        </>}
+        {section === "tools" && <>
+        <h2 className="settings-section-title">Maker 版本</h2>
         <MakerVersionSettings
           makerVersions={makerVersions}
           nodeVersions={nodeVersions}
           busy={makerVersionBusy}
           onCheck={onCheckMakerVersions}
+          onAutoUpdate={onMakerAutoUpdate}
           onSelect={onSelectMakerVersion}
           onInstallRequired={onInstallRequiredMakerMcp}
           onInstallChannel={onInstallMakerChannel}
@@ -231,6 +252,8 @@ export function SettingsPanel({
           <p>UI Bridge：{health?.capabilities.uiBridge ? "可用" : "不可用"}</p>
           <p>Runtime 帧：{health?.capabilities.runtimeFrames ? "可用" : "未接入"}</p>
           <p>Shell 沙箱：{health?.capabilities.shellSandbox ? "就绪" : "锁定"}</p>
+        </div>
+        </>}
         </div>
       </div>
     </section>

@@ -14,6 +14,34 @@ export function useMakerVersions({ toast, makerVersion, refreshMakerHealth, load
   const [nodeVersions, setNodeVersions] = useState<NodeVersionState>();
   const [makerVersionBusy, setMakerVersionBusy] = useState<MakerVersionBusy>("");
 
+  const refreshMakerVersions = useCallback(async (activeChanged = false) => {
+    try {
+      const response = await fetch(`${API}/api/maker/versions`);
+      if (response.ok) setMakerVersions(await response.json() as MakerVersionState);
+    } catch {
+      // Background state refresh: leave the last good snapshot in place.
+    }
+    if (activeChanged) await refreshMakerHealth().catch(() => undefined);
+  }, [refreshMakerHealth]);
+
+  const setMakerAutoUpdate = useCallback(async (enabled: boolean) => {
+    setMakerVersionBusy("auto-setting");
+    try {
+      const response = await fetch(`${API}/api/maker/version/auto-update`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled })
+      });
+      const result = await response.json() as MakerVersionState & { error?: string };
+      if (!response.ok) throw new Error(result.error || "保存失败");
+      setMakerVersions(result);
+    } catch (error) {
+      toast(`保存 Maker MCP 自动更新设置失败：${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      setMakerVersionBusy("");
+    }
+  }, [toast]);
+
   const checkMakerUpdates = useCallback(async () => {
     setMakerVersionBusy("check");
     try {
@@ -184,6 +212,8 @@ export function useMakerVersions({ toast, makerVersion, refreshMakerHealth, load
     nodeVersions,
     setNodeVersions,
     makerVersionBusy,
+    refreshMakerVersions,
+    setMakerAutoUpdate,
     checkMakerUpdates,
     selectMakerVersion,
     installMakerChannel,

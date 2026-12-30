@@ -162,21 +162,16 @@ export function PreviewDock({
     }
   }, [onChanged, onToast]);
 
-  const reloadPreview = useCallback(async (withMaker = false) => {
+  const reloadPreview = useCallback(async () => {
     setBusy("refresh");
     try {
-      const response = await fetch(`${API}/api/preview/panel/refresh`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ maker: withMaker })
-      });
-      const result = await response.json() as { panel?: PreviewPanelState; makerRefresh?: { error?: string }; error?: string };
-      if (!response.ok || !result.panel) throw new Error(result.error || "刷新预览失败");
+      const response = await fetch(`${API}/api/preview/panel/refresh`, { method: "POST" });
+      const result = await response.json() as { panel?: PreviewPanelState; error?: string };
+      if (!response.ok || !result.panel) throw new Error(result.error || "刷新 Web 预览失败");
       onChanged(result.panel);
-      if (result.makerRefresh?.error) onLog(`Maker refresh 失败：${result.makerRefresh.error}`);
-      else onLog(withMaker ? "已刷新预览 + Maker" : "已刷新预览");
+      onLog("已刷新 Web 预览");
       if (!useNative && embeddable) iframeRef.current?.contentWindow?.location.reload();
-      onToast("预览已刷新", "success");
+      onToast("Web 预览已刷新", "success");
     } catch (error) {
       onToast(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -216,15 +211,17 @@ export function PreviewDock({
             </select>
           </label>
         )}
+        <div className="preview-refresh-options" role="group" aria-label="自动刷新选项">
         <label className="preview-toggle" title="写 ui.json 后刷新右侧预览">
           <input type="checkbox" checked={panel?.autoRefreshIframe ?? true} onChange={(e) => void saveSettings({ autoRefreshIframe: e.target.checked })} />
           自动刷新
         </label>
-        <label className="preview-toggle" title="写 ui.json 后调用官方 preview refresh（较重）">
+        <label className="preview-toggle" title="写 ui.json 后刷新本地 Runtime；可能重启游戏并丢失未保存的运行状态">
           <input type="checkbox" checked={panel?.autoRefreshMaker ?? false} onChange={(e) => void saveSettings({ autoRefreshMaker: e.target.checked })} />
-          Maker
+          本地预览随改动刷新
         </label>
-        <button className="icon-command" aria-label="刷新" disabled={busy === "refresh"} onClick={() => void reloadPreview(false)}><RefreshCw size={13} /></button>
+        </div>
+        <button className="icon-command" aria-label="刷新 Web 预览" disabled={busy === "refresh" || !embeddable} onClick={() => void reloadPreview()}><RefreshCw size={13} /></button>
         <button className="icon-command" aria-label="外部打开" disabled={!url} onClick={() => url && onOpenExternal(url)}><ExternalLink size={13} /></button>
         {onClose && <button className="icon-command preview-close-button" aria-label="关闭预览" title="关闭预览" onClick={onClose}><X size={14} /></button>}
       </div>

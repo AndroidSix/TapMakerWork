@@ -43,6 +43,7 @@ export type MakerRuntimeMode = "device" | "stable" | "beta" | "version";
 
 export interface MakerVersionState {
   preference: { mode: MakerRuntimeMode; version?: string };
+  autoUpdate?: { enabled: boolean; eligible: boolean; installing: boolean };
   active?: { version: string; entry: string };
   installed: Array<{ version: string; entry: string }>;
   channels: {
@@ -52,7 +53,9 @@ export interface MakerVersionState {
   checkedAt?: string;
 }
 
-export type MakerVersionBusy = "" | "check" | "switch" | "stable" | "beta" | "node" | "node-upgrade";
+export type MakerVersionsChangedEvent = { type: "maker.versions.changed"; activeChanged?: boolean };
+
+export type MakerVersionBusy = "" | "check" | "switch" | "stable" | "beta" | "node" | "node-upgrade" | "auto-setting";
 
 export interface NodeVersionState {
   device: { version: string; executable: string } | null;

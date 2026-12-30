@@ -5,7 +5,7 @@ import https from "node:https";
 import type { IncomingHttpHeaders } from "node:http";
 import { hashBytes, openCompressCache, type CompressCache } from "./image-compress-cache.js";
 import { compressLocal, detectLocalEngines, localInstallHint } from "./local-compress.js";
-import { writeFileAtomic } from "./project.js";
+import { resolveInsideProject, writeFileAtomic } from "./project.js";
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 const TINYPNG_API_HOST = "api.tinify.com";
@@ -168,7 +168,7 @@ function collectImages(target: string, recursive: boolean): string[] {
         if (recursive) walk(full);
         continue;
       }
-      if (IMAGE_EXTS.has(path.extname(entry.name).toLowerCase())) results.push(full);
+      if (entry.isFile() && IMAGE_EXTS.has(path.extname(entry.name).toLowerCase())) results.push(full);
     }
   };
   walk(root);
@@ -373,8 +373,10 @@ export async function runImageCompress(options: {
   signal?: AbortSignal;
   onProgress?: (progress: ImageCompressProgress) => void;
   compress?: (filePath: string) => Promise<CompressAttempt>;
+  localOnly?: boolean;
+  projectStillCurrent?: () => boolean;
 }): Promise<ImageCompressProgress> {
-  const settings = readImageCompressSettings();
+  const settings = options.localOnly ? defaultImageCompressSettings() : readImageCompressSettings();
   const target = path.resolve(options.target);
   const recursive = options.recursive !== false;
   const cache = options.cache ?? openCompressCache();
@@ -416,12 +418,14 @@ export async function runImageCompress(options: {
   if (targetError) return finish("failed", targetError);
 
   const files = collectImages(target, recursive);
+  const isOriginalPath = (file: string) => !options.projectRoot || resolveInsideProject(options.projectRoot, path.relative(options.projectRoot, file)) === file;
   progress.total = files.length;
   emit();
   const tiny = settings.tinyEnabled ? new TinySession(settings.tinyKeys, settings.useWebFallback) : null;
 
   for (const filePath of files) {
-    if (options.signal?.aborted) return finish("cancelled");
+    if (options.signal?.aborted || options.projectStillCurrent?.() === false) return finish("cancelled");
+    if (!isOriginalPath(filePath)) return finish("failed", "image_compress_path_changed");
     const original = fs.readFileSync(filePath);
     const beforeBytes = original.length;
     const originalHash = hashBytes(original);
@@ -444,6 +448,10 @@ export async function runImageCompress(options: {
     const timing = { beforeBytes, durationMs: Date.now() - startedAt };
 
     if (result.ok && result.bytes) {
+      if (options.signal?.aborted || options.projectStillCurrent?.() === false) return finish("cancelled");
+      if (options.projectRoot && (!isOriginalPath(filePath) || !fs.readFileSync(filePath).equals(original))) {
+        return finish("failed", "image_compress_file_changed");
+      }
       if (options.backupDir) {
         fs.mkdirSync(options.backupDir, { recursive: true });
         fs.writeFileSync(compressBackupPath(options.backupDir, progress.files.length, filePath), original);

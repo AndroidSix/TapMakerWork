@@ -53,8 +53,6 @@ import {
   X,
   Heart,
   Gamepad2,
-  MessageCircle,
-  Map,
   Lightbulb,
   Wrench,
   Radar
@@ -116,6 +114,7 @@ import type {
   MakerProjectMeta,
   MakerPreviewStatus,
   MakerVersionState,
+  MakerVersionsChangedEvent,
   NodeVersionState,
   ProjectState,
   RecentProject,
@@ -168,6 +167,8 @@ import { StatusBar } from "./app/status-bar";
 import { TerminalPanel } from "./app/terminal-panel";
 import { LeftPane, type LeftTab } from "./app/left-pane";
 import { SettingsPanel } from "./app/settings-panel";
+import { AppearanceSettings } from "./app/appearance-settings";
+import { useAppearance } from "./app/appearance";
 
 declare const __APP_VERSION__: string;
 
@@ -181,6 +182,9 @@ const NewGameRadarPanel = lazy(() => import("./NewGameRadarPanel").then((module)
 const editorFallback = <div className="editor-loading">正在加载编辑器…</div>;
 
 export function App() {
+  const { appearance, setAppearance, resolvedAppearance } = useAppearance();
+  const editorTheme = resolvedAppearance === "dark" ? "vs-dark" : "light";
+  const [welcomeAppearanceOpen, setWelcomeAppearanceOpen] = useState(false);
   const [connected, setConnected] = useState(false);
   const [health, setHealth] = useState<Health>();
   const [project, setProject] = useState<ProjectState["project"]>();
@@ -205,7 +209,6 @@ export function App() {
   const [snapshotSource, setSnapshotSource] = useState<"conversion" | "sidecar" | "runtime" | "empty" | undefined>();
   const [mode, setMode] = useState<WorkspaceMode>("inspect");
   const [device, setDevice] = useState<DeviceProfile>(DEFAULT_DEVICE_PROFILES[0]!);
-  const [fps, setFps] = useState(60);
   const [activeTerminal, setActiveTerminal] = useState<LogChannel>("runtime");
   const [logs, setUncappedLogs] = useState(INITIAL_LOGS);
   const setLogs = useCallback((update: SetStateAction<Record<LogChannel, string[]>>) => {
@@ -226,8 +229,10 @@ export function App() {
   const selectedFileRef = useRef(selectedFile);
   selectedFileRef.current = selectedFile;
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [runtimeBusy, setRuntimeBusy] = useState(false);
+  const [runtimePending, setRuntimePending] = useState<"start" | "refresh" | "stop">();
+  const runtimeBusy = Boolean(runtimePending);
   const runtimeBusyRef = useRef(false);
+  const pendingPreviewSyncRoot = useRef<string | undefined>(undefined);
   const previewToastIdRef = useRef<number | null>(null);
   const previewToastTimerRef = useRef<number | null>(null);
   const [adapterInstallBusy, setAdapterInstallBusy] = useState(false);
@@ -260,8 +265,6 @@ export function App() {
     officialSiteUrl: OFFICIAL_SITE_URL,
     source: "builtin"
   });
-  const QQ_GROUP_ID = community.qqGroupId;
-  const QQ_GROUP_NAME = community.qqGroupName;
   const QQ_GROUP_JOIN_URL = community.qqGroupJoinUrl;
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
@@ -1033,6 +1036,8 @@ export function App() {
         throw new Error(result.error === "not_tapmaker_project" ? "不是 TapTap Maker 项目" : result.error || "无法打开项目");
       }
       if (isStale()) return;
+      setMakerPreviewStatus(undefined);
+      pendingPreviewSyncRoot.current = undefined;
       setProject(result.project);
       setOpenProjects((current) => {
         const next = current.some((item) => item.root === result.project!.root)
@@ -1052,15 +1057,18 @@ export function App() {
       } else if (result.adapter?.error) {
         toast(`实时编辑桥未能自动接入：${result.adapter.error}`, "error");
       }
-      if (result.adapter?.changed) {
+      if (result.adapter?.changed && !isStale()) {
         toast("已自动接入实时编辑桥", "success");
         const statusResponse = await fetch(`${API}/api/maker/preview/status`);
         if (statusResponse.ok) {
           const status = await statusResponse.json() as MakerPreviewStatus;
+          if (isStale()) return;
           setMakerPreviewStatus(status);
           if (status.process_alive) {
-            await fetch(`${API}/api/maker/preview/stop`, { method: "POST" });
-            const restart = await fetch(`${API}/api/maker/preview/start`, { method: "POST" });
+            const target = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectRoot: result.project.root }) };
+            await fetch(`${API}/api/maker/preview/stop`, target);
+            if (isStale()) return;
+            const restart = await fetch(`${API}/api/maker/preview/start`, target);
             if (restart.ok) {
               toast("Runtime 正在重启，进入游戏后即可点选控件", "info");
             } else {
@@ -1113,7 +1121,11 @@ export function App() {
     setProjectOpening(true);
     try {
       if (makerPreviewStatus?.process_alive) {
-        await fetch(`${API}/api/maker/preview/stop`, { method: "POST" }).catch(() => undefined);
+        await fetch(`${API}/api/maker/preview/stop`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ projectRoot: project.root })
+        }).catch(() => undefined);
       }
       const response = await fetch(`${API}/api/project/close`, { method: "POST" });
       const result = await response.json() as { ok?: boolean; error?: string };
@@ -1201,6 +1213,7 @@ export function App() {
   }, [toast]);
 
   const refreshRuntimeLogs = useCallback(async () => {
+    const root = projectRef.current?.root;
     try {
       const [logsResponse, statusResponse] = await Promise.all([
         fetch(`${API}/api/maker/preview/logs`),
@@ -1208,6 +1221,7 @@ export function App() {
       ]);
       const result = await logsResponse.json() as { lines?: string[]; error?: string };
       const status = statusResponse.ok ? await statusResponse.json() as MakerPreviewStatus : undefined;
+      if (root && projectRef.current?.root !== root) return;
       if (status) setMakerPreviewStatus(status);
       const lines = result.lines?.length ? result.lines : result.error ? [`日志：${result.error}`] : ["暂无 Runtime 日志。"];
       setLogs((current) => ({ ...current, runtime: lines.slice(-200) }));
@@ -1290,6 +1304,8 @@ export function App() {
     setNodeVersions,
     makerVersionBusy,
     checkMakerUpdates,
+    refreshMakerVersions,
+    setMakerAutoUpdate,
     selectMakerVersion,
     installMakerChannel,
     installRequiredMakerMcp,
@@ -1746,9 +1762,9 @@ export function App() {
         if (!disposed) reconnectTimer = window.setTimeout(connect, 1_000);
       };
       socket.onmessage = (message) => {
-        let event: BridgeEvent;
+        let event: BridgeEvent | MakerVersionsChangedEvent;
         try {
-          event = JSON.parse(String(message.data)) as BridgeEvent;
+          event = JSON.parse(String(message.data)) as BridgeEvent | MakerVersionsChangedEvent;
         } catch {
           return;
         }
@@ -1762,6 +1778,7 @@ export function App() {
             if (event.source) setSnapshotSource(event.source);
           }
         }
+        if (event.type === "maker.versions.changed") void refreshMakerVersions(event.activeChanged);
         if (event.type === "preview.panel") setPreviewPanel(event.panel);
         if (event.type === "agent.ui") {
           const req = event.request;
@@ -1803,7 +1820,7 @@ export function App() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       socketRef.current?.close();
     };
-  }, [loadProjectContents, loadAssets, loadGitStatus, refreshRuntimeLogs, loadMakerMeta, loadPreviewPanel, loadWorkflow]);
+  }, [loadProjectContents, loadAssets, loadGitStatus, refreshRuntimeLogs, loadMakerMeta, loadPreviewPanel, loadWorkflow, refreshMakerVersions]);
 
   useEffect(() => window.tapMakerWork?.onOpenProject?.((projectPath) => { void openProjectPath(projectPath); }), [openProjectPath]);
   useEffect(() => window.tapMakerWork?.accounts?.onSwitchGlobal?.((accountId) => {
@@ -2139,11 +2156,15 @@ export function App() {
   }, [canvasSnapEnabled, markSidecarDirty, scheduleRuntimeEditSync, stageScale, toast]);
 
   useEffect(() => {
-    if (!project) return;
+    const root = project?.root;
+    if (!root || projectOpening) return;
+    let disposed = false;
     const refreshStatus = () => {
       if (document.hidden) return;
       void fetch(`${API}/api/maker/preview/status`).then(async (response) => {
-        if (response.ok) setMakerPreviewStatus(await response.json() as MakerPreviewStatus);
+        if (!response.ok) return;
+        const status = await response.json() as MakerPreviewStatus;
+        if (!disposed && projectRef.current?.root === root) setMakerPreviewStatus(status);
       }).catch(() => undefined);
       void fetch(`${API}/api/maker/preview/running`).then(async (response) => {
         if (response.ok) setRunningPreviewRoots(((await response.json()) as { projects?: string[] }).projects ?? []);
@@ -2151,8 +2172,11 @@ export function App() {
     };
     refreshStatus();
     const timer = window.setInterval(refreshStatus, 5_000);
-    return () => window.clearInterval(timer);
-  }, [project?.root]);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [project?.root, projectOpening]);
 
   const historyAction = useCallback(async (action: "undo" | "redo") => {
     const response = await fetch(`${API}/api/ui/${action}`, { method: "POST" });
@@ -2176,13 +2200,17 @@ export function App() {
   }), [historyAction]);
 
   const runtimeAction = async (action: "start" | "stop" | "refresh") => {
-    setRuntimeBusy(true);
+    const root = project?.root;
+    if (!root || projectOpening || runtimeBusyRef.current || (action === "refresh" && !makerPreviewStatus?.process_alive)) return false;
+    const generation = projectOpenGenerationRef.current;
+    const isCurrentProject = () => projectRef.current?.root === root && generation === projectOpenGenerationRef.current;
+    setRuntimePending(action);
     runtimeBusyRef.current = true;
     setActiveTerminal("runtime");
     const phaseLabel = action === "start"
       ? "正在启动 Maker 预览…"
       : action === "refresh"
-        ? "正在刷新 Maker 预览…"
+        ? "正在刷新本地预览… 游戏可能重启，未保存的运行状态可能丢失。"
         : "正在停止 Maker 预览…";
     setLogs((current) => ({ ...current, runtime: [...current.runtime, phaseLabel] }));
     upsertPreviewToast(phaseLabel, "info", { busy: true });
@@ -2192,9 +2220,10 @@ export function App() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ projectRoot: project?.root })
       });
-      const result = await response.json() as { error?: string; state?: string; message?: string };
-      if (!response.ok) {
-        const detail = result.error ?? response.statusText;
+      const result = await response.json() as { error?: string; ok?: boolean; state?: string; message?: string; process_alive?: boolean };
+      if (!isCurrentProject()) return false;
+      if (!response.ok || result.ok === false || result.error || /^(failed|error)$/i.test(result.state ?? "") || (action !== "stop" && result.process_alive === false)) {
+        const detail = result.error || result.message || (response.ok ? "Maker 未能完成本地预览操作" : response.statusText);
         setLogs((current) => ({ ...current, runtime: [...current.runtime, `Runtime 操作失败：${detail}`] }));
         const toastText = detail.includes("Supervisor 不可达")
           ? "预览 Supervisor 不可达。已自动 stop / 退役残留会话并重试；仍失败请看 Runtime 日志。"
@@ -2218,33 +2247,29 @@ export function App() {
           runtime: [...current.runtime, `Maker preview ${action} 完成${result.state ? ` · ${result.state}` : ""}${result.message ? ` · ${result.message}` : ""}`]
         }));
         void refreshRuntimeLogs();
-        void fetch(`${API}/api/health`).then((res) => res.json()).then(setHealth).catch(() => undefined);
+        void fetch(`${API}/api/health`).then((res) => res.json()).then((value: Health) => {
+          if (isCurrentProject()) setHealth(value);
+        }).catch(() => undefined);
+        pendingPreviewSyncRoot.current = action === "stop" ? undefined : root;
         if (action !== "stop") {
           if (action === "start") {
             setCenterTab("runtime");
             setPreviewDockOpen(false);
           }
-          upsertPreviewToast(action === "start" ? "Runtime 已启动" : "Runtime 已刷新", "success", { autoHideMs: 1800 });
-          [1500, 3000, 5000, 8000, 12000].forEach((delay) => {
-            window.setTimeout(() => {
-              void syncFromRuntime();
-              void fetch(`${API}/api/health`).then((res) => res.json()).then((value: Health) => {
-                setHealth(value);
-              }).catch(() => undefined);
-            }, delay);
-          });
+          upsertPreviewToast(action === "start" ? "已发出启动命令，等待游戏载入" : "已发出刷新命令，等待游戏重新载入", "info", { autoHideMs: 3500 });
         } else {
           upsertPreviewToast("Runtime 已停止", "info", { autoHideMs: 1600 });
         }
-        window.setTimeout(() => {
-          void fetch(`${API}/api/maker/preview/status`).then(async (statusResponse) => {
-            if (statusResponse.ok) setMakerPreviewStatus(await statusResponse.json() as MakerPreviewStatus);
-          }).catch(() => undefined);
-        }, 600);
         return true;
       }
+    } catch (error) {
+      if (isCurrentProject()) {
+        upsertPreviewToast(`本地预览操作失败：${error instanceof Error ? error.message : String(error)}`, "error", { autoHideMs: 5000 });
+        trackTelemetry("preview.action", { action, result: "fail" });
+      }
+      return false;
     } finally {
-      setRuntimeBusy(false);
+      setRuntimePending(undefined);
       runtimeBusyRef.current = false;
     }
   };
@@ -2350,9 +2375,14 @@ export function App() {
         timer = window.setTimeout(poll, active ? 1_500 : 4_000);
         if (!value.runtimeSessionId) return;
         if (value.snapshotSource) setSnapshotSource(value.snapshotSource);
-        if (value.runtimeScene === "live" && prevScene !== undefined && prevScene !== "live") {
-          void syncFromRuntime();
-          toast("真机已进入可同步界面，已拉取活树", "success");
+        if (value.runtimeScene === "live") {
+          const root = projectRef.current?.root;
+          const pending = Boolean(root && pendingPreviewSyncRoot.current === root);
+          if (pending) pendingPreviewSyncRoot.current = undefined;
+          if (pending || (prevScene !== undefined && prevScene !== "live")) {
+            void syncFromRuntime();
+            if (prevScene !== "live") toast("真机已进入可同步界面，已拉取活树", "success");
+          }
         }
       }).catch(() => {
         if (!disposed) timer = window.setTimeout(poll, 4_000);
@@ -2562,9 +2592,14 @@ export function App() {
           <div className="brand"><span className="brand-mark">T</span><strong>TapMakerWork</strong><span className="phase-badge">v{__APP_VERSION__}</span></div>
           <span className="welcome-window-title">{projectLoaded ? "开始" : "正在连接…"}</span>
           <div className="title-actions welcome-title-actions">
+            <button type="button" className="welcome-appearance-button" aria-label="外观设置" aria-expanded={welcomeAppearanceOpen} onClick={() => setWelcomeAppearanceOpen((open) => !open)}>外观</button>
             <MakerAccountSwitcher notify={toast} onManage={() => setAccountsOpen(true)} />
           </div>
         </header>
+        {welcomeAppearanceOpen && <section className="overlay-panel welcome-appearance" aria-label="外观设置">
+          <div className="overlay-heading"><strong>外观设置</strong><button onClick={() => setWelcomeAppearanceOpen(false)}>关闭</button></div>
+          <AppearanceSettings value={appearance} onChange={setAppearance} />
+        </section>}
         <section className="welcome-main">
           <div className="welcome-hero" aria-busy={projectOpening}>
             <div className="welcome-logo"><span className="brand-mark large">T</span><div><h1>TapMakerWork</h1><p>TapTap Maker 可视化工作台</p><p className="welcome-version">当前版本 {__APP_VERSION__}</p></div></div>
@@ -2665,29 +2700,26 @@ export function App() {
           onManage={() => setAccountsOpen(true)}
           onProjectAccountChange={syncConsoleToProjectAccount}
         />
-        <Tip label="启动官方 Maker Runtime（独立窗口）">
-          <CoachMark label="② 再启动 Runtime" active={coachRuntimeStart}>
-            <button
-              className="runtime-launch-button"
-              disabled={!health?.capabilities.makerCli || runtimeBusy}
-              onClick={() => {
-                void runtimeAction("start");
-                if (coachRuntimeStart) {
-                  dismissCoachMark(COACH_RUNTIME_START_KEY);
-                  setCoachRuntimeStart(false);
-                }
-              }}
-            ><CirclePlay size={14} />{runtimeBusy ? "启动中…" : "启动"}</button>
-          </CoachMark>
-        </Tip>
-        <Tip label="刷新 Maker Runtime">
-          <button
-            className="icon-command icon-command-label"
-            aria-label="刷新 Runtime"
-            disabled={runtimeBusy}
-            onClick={() => void runtimeAction("refresh")}
-          ><RefreshCw size={14} /><span className="tiny">刷新</span></button>
-        </Tip>
+        <div className="local-preview-actions" role="group" aria-label="本地预览">
+          <Tip label="启动官方 Maker 本地预览（独立窗口）">
+            <CoachMark label="② 再启动 Runtime" active={coachRuntimeStart}>
+              <button type="button" className="runtime-launch-button" aria-label="启动本地预览"
+                disabled={projectOpening || !health?.capabilities.makerCli || runtimeBusy || Boolean(makerPreviewStatus?.process_alive)}
+                onClick={() => {
+                  void runtimeAction("start");
+                  if (coachRuntimeStart) {
+                    dismissCoachMark(COACH_RUNTIME_START_KEY);
+                    setCoachRuntimeStart(false);
+                  }
+                }}><CirclePlay size={14} aria-hidden="true" />{runtimePending === "start" ? "启动中…" : "启动"}</button>
+            </CoachMark>
+          </Tip>
+          <Tip label="刷新本地 Maker Runtime；此操作可能重启游戏并丢失未保存的运行状态">
+            <button type="button" className="icon-command icon-command-label" aria-label="刷新本地预览"
+              disabled={projectOpening || !health?.capabilities.makerCli || runtimeBusy || !makerPreviewStatus?.process_alive}
+              onClick={() => void runtimeAction("refresh")}><RefreshCw size={14} aria-hidden="true" /><span>{runtimePending === "refresh" ? "刷新中…" : "刷新"}</span></button>
+          </Tip>
+        </div>
         <Tip label="打开官方本地 Runtime 控制台（maker console open；与网页「Maker 后台」不同）">
           <button
             className="icon-command icon-command-label"
@@ -2696,17 +2728,17 @@ export function App() {
             onClick={() => void openRuntimeConsole()}
           ><TerminalSquare size={14} /><span className="tiny">控制台</span></button>
         </Tip>
-        <Tip label="右侧内嵌预览（可与画布/代码并排）">
+        <Tip label="打开右侧 Web 预览；本地游戏请用工具栏上的「启动」和「刷新」">
           <button
             className={`icon-command icon-command-label ${previewDockOpen ? "active" : ""}`}
             aria-pressed={previewDockOpen}
-            aria-label="内嵌预览"
+            aria-label="Web 预览"
             onClick={() => {
               const next = !previewDockOpen;
               setPreviewDockOpen(next);
               if (next) void loadPreviewPanel();
             }}
-          ><Columns2 size={14} /><span className="tiny">预览</span></button>
+          ><Columns2 size={14} /><span className="tiny">Web 预览</span></button>
         </Tip>
         <Tip label={syncUiEditsToCode
           ? "写入项目 Lua（视觉属性固化）与 .ui.json（残留旁路）；不改 onClick 等行为"
@@ -2723,25 +2755,6 @@ export function App() {
                 ? `模板覆盖 ${sidecarInfo.overrideCount || 0}`
                 : "ui.json 已同步"
             : "ui.json 未创建"}</span>
-        </Tip>
-        <span className="commandbar-spacer" />
-        <Tip label="在 IDE 内打开 TapTap 开发者后台（按本项目账号隔离登录）">
-          <button className="developer-console-button" onClick={() => openTapConsole("developer")}><ExternalLink size={13} />开发者后台</button>
-        </Tip>
-        <Tip label="在 IDE 内打开 TapTap 制造后台（按本项目账号隔离登录）">
-          <button className="developer-console-button maker-console-button" onClick={() => openTapConsole("maker")}><ExternalLink size={13} />Maker 后台</button>
-        </Tip>
-        <Tip label="查看作者发布的 TapTap 游戏">
-          <button className="developer-console-button creator-games-button" onClick={() => openExternalUrl("https://www.taptap.cn/user/59693183/works")}><Gamepad2 size={13} />作者游戏品鉴</button>
-        </Tip>
-        <Tip label="展示微信与支付宝赞赏码；赞赏完全自愿">
-          <button className="developer-console-button sponsor-button" onClick={() => setSponsorOpen(true)}><Heart size={13} />赞赏作者</button>
-        </Tip>
-        <Tip label={`加入 ${QQ_GROUP_NAME}（群号 ${QQ_GROUP_ID}）`}>
-          <button className="developer-console-button qq-group-button" onClick={() => openExternalUrl(QQ_GROUP_JOIN_URL)}><MessageCircle size={13} />一键入群</button>
-        </Tip>
-        <Tip label="查看 TapMakerWork 后续开发规划（资源优化、AI 提效、多平台打包等）">
-          <button className="developer-console-button roadmap-button" onClick={() => setRoadmapOpen(true)}><Map size={13} />后续规划</button>
         </Tip>
         <span className="mode-hint">
           {centerTab === "visual"
@@ -2844,7 +2857,6 @@ export function App() {
                   <label>宽<input type="number" min={100} max={4096} value={device.width} onChange={(e) => updateDevice({ width: Number(e.target.value) })} /></label>
                   <label>高<input type="number" min={100} max={4096} value={device.height} onChange={(e) => updateDevice({ height: Number(e.target.value) })} /></label>
                   <label>DPR<input type="number" min={1} max={8} step={0.25} value={device.dpr} onChange={(e) => updateDevice({ dpr: Number(e.target.value) || 1 })} /></label>
-                  <label>FPS<input type="number" min={1} max={60} value={fps} onChange={(e) => setFps(Number(e.target.value) || 60)} /></label>
                 </div>
               </section>
               <section>
@@ -2864,47 +2876,12 @@ export function App() {
                 </div>
               </section>
               <section>
-                <h3>工具集</h3>
-                <div className="tools-actions">
-                  <button onClick={() => { setToolsMenuOpen(false); setRadarOpen(false); setCheckupOpen(false); setRuntimeManagerOpen(false); setFeedbackPack(null); setCompressOpen(true); }}><Image size={13} />图片压缩</button>
-                  <button onClick={() => { setToolsMenuOpen(false); openAssetCheckup(); }}><Stethoscope size={13} />资源体检</button>
-                  <button onClick={() => { setToolsMenuOpen(false); openRuntimeManager(); }}><Cpu size={13} />Runtime 管理</button>
-                  <button onClick={() => { setToolsMenuOpen(false); openFeedbackPack(runtimeErrorReport?.errorText); }}><LifeBuoy size={13} />一键反馈包</button>
-                  <button
-                    className="tool-entry-with-dot"
-                    onClick={() => {
-                      setToolsMenuOpen(false);
-                      setCompressOpen(false);
-                      setRadarOpen(true);
-                      markNewGameRadarSeen();
-                      setRadarSeen(true);
-                    }}
-                  >
-                    <Radar size={13} />新游雷达
-                    {!radarSeen && <span className="tool-entry-dot" aria-label="新" />}
-                  </button>
-                  <button onClick={() => { setToolsMenuOpen(false); openExternalUrl(PHOTOPEA_URL); }}><Paintbrush size={13} />在线 PS</button>
-                  <button onClick={() => { setToolsMenuOpen(false); setTipsOpen(true); }}><Lightbulb size={13} />开发技巧</button>
-                  <button onClick={() => { setToolsMenuOpen(false); setNewbieGuideOpen(true); }}><Sparkles size={13} />新手引导</button>
-                  {window.tapMakerWork?.updates && (
-                    <button
-                      disabled={Boolean(desktopUpdateBusy) || desktopUpdate?.phase === "checking"}
-                      onClick={() => { setToolsMenuOpen(false); void runDesktopUpdateAction("check"); }}
-                    >
-                      <RefreshCw size={13} />检查更新
-                    </button>
-                  )}
-                </div>
-              </section>
-              <section>
-                <h3>快捷入口</h3>
+                <h3>其他入口</h3>
                 <div className="tools-actions">
                   <button onClick={() => { setToolsMenuOpen(false); openTapConsole("developer"); }}><ExternalLink size={13} />开发者后台</button>
                   <button onClick={() => { setToolsMenuOpen(false); openTapConsole("maker"); }}><ExternalLink size={13} />Maker 后台</button>
                   <button onClick={() => { setToolsMenuOpen(false); openExternalUrl("https://www.taptap.cn/user/59693183/works"); }}><Gamepad2 size={13} />作者游戏品鉴</button>
                   <button onClick={() => { setToolsMenuOpen(false); setSponsorOpen(true); }}><Heart size={13} />赞赏作者</button>
-                  <button onClick={() => { setToolsMenuOpen(false); openExternalUrl(QQ_GROUP_JOIN_URL); }}><MessageCircle size={13} />一键入群</button>
-                  <button onClick={() => { setToolsMenuOpen(false); setRoadmapOpen(true); }}><Map size={13} />后续规划</button>
                 </div>
               </section>
             </div>
@@ -3087,6 +3064,8 @@ export function App() {
 
       {settingsOpen && (
         <SettingsPanel
+          appearance={appearance}
+          onAppearanceChange={setAppearance}
           apiBase={API}
           systemInfo={systemInfo}
           health={health}
@@ -3125,6 +3104,7 @@ export function App() {
           nodeVersions={nodeVersions}
           makerVersionBusy={makerVersionBusy}
           onCheckMakerVersions={checkMakerUpdates}
+          onMakerAutoUpdate={setMakerAutoUpdate}
           onSelectMakerVersion={selectMakerVersion}
           onInstallRequiredMakerMcp={installRequiredMakerMcp}
           onInstallMakerChannel={installMakerChannel}
@@ -3135,7 +3115,7 @@ export function App() {
 
       <section
         className="workspace"
-        style={{ gridTemplateColumns: `${layout.left}px 5px minmax(320px, 1fr) 5px ${layout.right}px` }}
+        style={{ ["--workspace-left" as string]: `${layout.left}px`, ["--workspace-right" as string]: `${layout.right}px` }}
       >
         <LeftPane
           leftTab={leftTab}
@@ -3319,7 +3299,7 @@ export function App() {
                       : gitDiff.error ? <div className="git-diff-message error"><AlertTriangle size={22} /><strong>无法显示更改</strong><span>{gitDiff.error}</span></div>
                         : gitDiff.binary ? <div className="git-diff-message"><FileCode2 size={22} /><strong>二进制文件无法进行文本比较</strong><span>文件状态仍可在左侧源代码管理中操作。</span></div>
                           : <Suspense fallback={editorFallback}><CodeDiffEditor
-                            theme="vs-dark"
+                            theme={editorTheme}
                             language={languageForFile(gitDiff.path)}
                             original={gitDiff.original}
                             modified={gitDiff.modified}
@@ -3502,7 +3482,7 @@ export function App() {
                 </div>
               ) : (
                 <Suspense fallback={editorFallback}><CodeEditor
-                  theme="vs-dark"
+                  theme={editorTheme}
                   language={languageForFile(selectedFile)}
                   value={code}
                   onChange={(value) => { setCode(value ?? ""); setCodeDirty(true); setSaveState("idle"); }}
