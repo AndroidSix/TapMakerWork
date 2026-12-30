@@ -1,15 +1,18 @@
 {
-  "latest": "0.1.12",
-  "title": "TapMakerWork 0.1.12",
+  "latest": "0.1.13",
+  "title": "TapMakerWork 0.1.13",
   "notes": [
-    "【macOS 安装】请下载对应芯片的 .pkg 手动安装。若 macOS 提示安装包未签名或未公证，请参考安装说明；升级后可能需要重新授权。",
-    "【性能】Runtime 预览和 Agent 截图改为传输 PNG 二进制，静止帧不重复发送；限制帧缓存并及时释放旧帧。",
-    "【稳定性】窗口不可见时暂停自动截图；主界面异常退出后会尝试重载，避免一直停留在黑屏。"
+    "【外观】纯色石墨灰与银白默认跟随系统，也可在设置里手动切换；保留原图标。",
+    "【预览】启动和刷新仍在项目账号与控制台之间；后台长时间闲置的单机预览可自动停止，设置中可关闭。",
+    "【AI】支持在 AI 文件通道或本机接口中发起图片压缩并查询进度，素材不会上传。",
+    "【工具链】Maker MCP 可自动更新至官方稳定版，保留 Beta 和固定版本不变。",
+    "【性能】Runtime 大日志只读取文件末尾；减少启动、刷新后的重复轮询。",
+    "【手动安装】macOS 请下载对应芯片的 .pkg；本次安装包未正式签名，macOS 未公证，Windows 可能提示 SmartScreen。请参考安装说明。"
   ],
   "links": [
     {
       "label": "完整更新日志",
-      "url": "https://github.com/AndroidSix/TapMakerWork/blob/main/docs/CHANGELOG.md#release-0.1.12"
+      "url": "https://github.com/AndroidSix/TapMakerWork/blob/main/docs/CHANGELOG.md#release-0.1.13"
     },
     {
       "label": "macOS 安装说明",
@@ -22,11 +25,11 @@
   ],
   "force": false,
   "downloads": {
-    "macArm64": "https://github.com/AndroidSix/TapMakerWork/releases/download/v0.1.12/TapMakerWork-0.1.12-mac-arm64.pkg",
-    "macX64": "https://github.com/AndroidSix/TapMakerWork/releases/download/v0.1.12/TapMakerWork-0.1.12-mac-x64.pkg",
-    "windowsX64": "https://github.com/AndroidSix/TapMakerWork/releases/download/v0.1.12/TapMakerWork-0.1.12-windows-x64.exe",
-    "page": "https://github.com/AndroidSix/TapMakerWork/releases/tag/v0.1.12",
+    "macArm64": "https://github.com/AndroidSix/TapMakerWork/releases/download/v0.1.13/TapMakerWork-0.1.13-mac-arm64.pkg",
+    "macX64": "https://github.com/AndroidSix/TapMakerWork/releases/download/v0.1.13/TapMakerWork-0.1.13-mac-x64.pkg",
+    "windowsX64": "https://github.com/AndroidSix/TapMakerWork/releases/download/v0.1.13/TapMakerWork-0.1.13-windows-x64.exe",
+    "page": "https://github.com/AndroidSix/TapMakerWork/releases/tag/v0.1.13",
     "site": "https://androidsix.github.io/tapmakerwork-site/",
-    "githubPage": "https://github.com/AndroidSix/TapMakerWork/releases/tag/v0.1.12"
+    "githubPage": "https://github.com/AndroidSix/TapMakerWork/releases/tag/v0.1.13"
   }
 }
